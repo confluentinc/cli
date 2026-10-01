@@ -3,6 +3,7 @@
 package eval
 
 import (
+	"errors"
 	"math"
 	"testing"
 )
@@ -92,21 +93,27 @@ func TestGradeSessionReadsProbes(t *testing.T) {
 	loggedOut := Invocation{Phase: PhaseProbe, Command: probeEnvListCmd, ExitCode: 1, Stderr: loggedOutStderr}
 	contendFail := Invocation{Phase: PhaseContend, Command: "environment use env-1", ExitCode: 1, Stderr: "boom"}
 	tests := []struct {
-		name string
-		r    SessionResult
-		obs  string
-		want Verdict
+		name   string
+		r      SessionResult
+		obs    string
+		obsErr error
+		want   Verdict
 	}{
-		{"match", probeResult(ok), "env-1", VerdictOK},
-		{"mismatch", probeResult(ok), "env-2", VerdictCollision},
-		{"torn file", probeResult(torn), "env-1", VerdictCorruption},
-		{"mock outage is not an observation", probeResult(outage), "env-1", VerdictError},
-		{"logged-out probe is an observation", probeResult(loggedOut), "logged out", VerdictCollision},
-		{"failed contend step", probeResult(contendFail, ok), "env-1", VerdictError},
+		{"match", probeResult(ok), "env-1", nil, VerdictOK},
+		{"mismatch", probeResult(ok), "env-2", nil, VerdictCollision},
+		{"torn file", probeResult(torn), "env-1", nil, VerdictCorruption},
+		{"mock outage is not an observation", probeResult(outage), "env-1", nil, VerdictError},
+		{"logged-out probe is an observation", probeResult(loggedOut), "logged out", nil, VerdictCollision},
+		{"failed contend step", probeResult(contendFail, ok), "env-1", nil, VerdictError},
+		{"observe error", probeResult(ok), "", errors.New("bad json"), VerdictError},
+		{"failed contend step beats corrupt probe", probeResult(contendFail, torn), "env-1", nil, VerdictError},
+		{"unknown probe beats earlier corrupt probe", probeResult(torn, outage), "env-1", nil, VerdictError},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := GradeSession(tc.r, "env-1", observeConst(tc.obs))
+			observe := func(SessionResult) (string, error) { return tc.obs, tc.obsErr }
+
+			got := GradeSession(tc.r, "env-1", observe)
 
 			if got.Verdict != tc.want {
 				t.Errorf("verdict = %s (%s), want %s", got.Verdict, got.Detail, tc.want)

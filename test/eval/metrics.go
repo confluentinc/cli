@@ -44,7 +44,7 @@ type CellMetrics struct {
 }
 
 // GradeSession applies the error > corruption > collision > ok ladder to one session. Workload
-// failures win; then probe signals (corrupt state, or a probe that failed for an unknown reason);
+// failures win; then probe signals (a probe that failed for an unknown reason, then corrupt state);
 // then observe interprets the probes and the session passes when it equals intent.
 func GradeSession(r SessionResult, intent string, observe func(SessionResult) (string, error)) SessionOutcome {
 	outcome := SessionOutcome{Session: r.Session, Label: r.Label, Intent: intent, Invocations: r.Invocations}
@@ -56,20 +56,32 @@ func GradeSession(r SessionResult, intent string, observe func(SessionResult) (s
 			return outcome
 		}
 	}
-	for _, inv := range r.Invocations {
+	// scan every probe before deciding so the verdict does not depend on probe order
+	var corrupt, unknown *Invocation
+	for i, inv := range r.Invocations {
 		if inv.Phase != PhaseProbe {
 			continue
 		}
 		switch Classify(inv) {
 		case SignalCorrupt:
-			outcome.Verdict = VerdictCorruption
-			outcome.Detail = fmt.Sprintf("probe %q reported corrupted state: %s", inv.Command, failureReason(inv))
-			return outcome
+			if corrupt == nil {
+				corrupt = &r.Invocations[i]
+			}
 		case SignalUnknown:
-			outcome.Verdict = VerdictError
-			outcome.Detail = fmt.Sprintf("probe %q failed unexpectedly: %s", inv.Command, failureReason(inv))
-			return outcome
+			if unknown == nil {
+				unknown = &r.Invocations[i]
+			}
 		}
+	}
+	if unknown != nil {
+		outcome.Verdict = VerdictError
+		outcome.Detail = fmt.Sprintf("probe %q failed unexpectedly: %s", unknown.Command, failureReason(*unknown))
+		return outcome
+	}
+	if corrupt != nil {
+		outcome.Verdict = VerdictCorruption
+		outcome.Detail = fmt.Sprintf("probe %q reported corrupted state: %s", corrupt.Command, failureReason(*corrupt))
+		return outcome
 	}
 	observed, err := observe(r)
 	if err != nil {
