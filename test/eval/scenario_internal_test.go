@@ -3,9 +3,6 @@
 package eval
 
 import (
-	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -104,59 +101,35 @@ func TestRunScenarioHaltsSessionOnFailedSetupStep(t *testing.T) {
 	}
 }
 
-// writeEnvConfig writes a config.json with the given context/environment. Named distinctly from
-// grader_test.go's writeConfig(t, home, body), which takes a raw JSON body instead.
-func writeEnvConfig(t *testing.T, home, ctx, env string) {
-	t.Helper()
-	dir := filepath.Join(home, ".confluent")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	body := fmt.Sprintf(`{"current_context":%q,"contexts":{%q:{"current_environment":%q}}}`, ctx, ctx, env)
-	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// observeEnv adapts the homeDir-based reader to the observe(SessionResult) shape.
-func observeEnv(r SessionResult) (string, error) { return ReadActiveEnvironment(r.HomeDir) }
-
 func TestGradeSessionLadder(t *testing.T) {
-	home := t.TempDir()
-	writeEnvConfig(t, home, "ctx", "env-a")
-
-	ok := GradeSession(SessionResult{Session: 0, HomeDir: home}, "env-a", observeEnv)
+	ok := GradeSession(SessionResult{Session: 0}, "env-a", observeConst("env-a"))
 	if ok.Verdict != VerdictOK || ok.Observed != "env-a" {
 		t.Errorf("expected ok/env-a, got %s/%q", ok.Verdict, ok.Observed)
 	}
 
-	col := GradeSession(SessionResult{Session: 1, HomeDir: home}, "env-b", observeEnv)
+	col := GradeSession(SessionResult{Session: 1}, "env-b", observeConst("env-a"))
 	if col.Verdict != VerdictCollision {
 		t.Errorf("expected collision, got %s", col.Verdict)
 	}
 
-	errRes := SessionResult{Session: 2, HomeDir: home, Invocations: []Invocation{{Command: "login", ExitCode: 1, Stderr: "no"}}}
-	if e := GradeSession(errRes, "env-a", observeEnv); e.Verdict != VerdictError {
+	errRes := SessionResult{Session: 2, Invocations: []Invocation{{Command: "login", ExitCode: 1, Stderr: "no"}}}
+	if e := GradeSession(errRes, "env-a", observeConst("env-a")); e.Verdict != VerdictError {
 		t.Errorf("expected error to win the ladder, got %s", e.Verdict)
 	}
 }
 
-func TestGradeSessionCorruptionOnBadConfig(t *testing.T) {
-	home := t.TempDir()
-	dir := filepath.Join(home, ".confluent")
-	_ = os.MkdirAll(dir, 0o755)
-	_ = os.WriteFile(filepath.Join(dir, "config.json"), []byte("{not json"), 0o644)
+func TestGradeSessionCorruptionOnTornProbe(t *testing.T) {
+	torn := Invocation{Phase: PhaseProbe, Command: probeEnvListCmd, ExitCode: 1, Stderr: tornFileStderr}
 
-	if out := GradeSession(SessionResult{Session: 0, HomeDir: home}, "env-a", observeEnv); out.Verdict != VerdictCorruption {
-		t.Errorf("expected corruption on unparseable config, got %s", out.Verdict)
+	out := GradeSession(probeResult(torn), "env-a", observeConst("env-a"))
+
+	if out.Verdict != VerdictCorruption {
+		t.Errorf("expected corruption on a probe that hit an unreadable config, got %s", out.Verdict)
 	}
 }
 
 func TestGradeSessionCarriesLabelFromSessionResult(t *testing.T) {
-	home := t.TempDir()
-	writeEnvConfig(t, home, "ctx", "env-a")
-
-	out := GradeSession(SessionResult{Session: 0, HomeDir: home, Label: "logs out"}, "env-a", observeEnv)
+	out := GradeSession(SessionResult{Session: 0, Label: "logs out"}, "env-a", observeConst("env-a"))
 
 	if out.Label != "logs out" {
 		t.Errorf("expected Label to carry through to the outcome, got %q", out.Label)

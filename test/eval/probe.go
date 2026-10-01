@@ -75,3 +75,14 @@ func ProbeOf(r SessionResult, prefix string) (Invocation, bool) {
 	}
 	return Invocation{}, false
 }
+
+// RefusedForLogout reports whether the session's workload was refused because a concurrent logout
+// landed first - an acceptable outcome under logout, not a harness error.
+func RefusedForLogout(r SessionResult) bool {
+	for _, inv := range r.Invocations {
+		if inv.Phase == PhaseContend && inv.Failed() {
+			return Classify(inv) == SignalLoggedOut
+		}
+	}
+	return false
+}

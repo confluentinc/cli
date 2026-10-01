@@ -7,16 +7,25 @@ import (
 	"testing"
 )
 
+func probeResult(invs ...Invocation) SessionResult { return SessionResult{Invocations: invs} }
+
+func observeConst(v string) func(SessionResult) (string, error) {
+	return func(SessionResult) (string, error) { return v, nil }
+}
+
+const (
+	tornFileStderr  = "unable to read configuration file \"x\": eof"
+	loggedOutStderr = "you must log in to Confluent Cloud to use this command"
+	probeEnvListCmd = "environment list -o json"
+)
+
 func TestGradeSessionOKWhenObservedMatchesIntended(t *testing.T) {
-	home := t.TempDir()
-	writeEnvConfig(t, home, "ctx-1", "env-596")
 	r := SessionResult{
 		Session:     0,
-		HomeDir:     home,
 		Invocations: []Invocation{{Command: "login --url http://mock", ExitCode: 0}},
 	}
 
-	got := GradeSession(r, "env-596", observeEnv)
+	got := GradeSession(r, "env-596", observeConst("env-596"))
 
 	if got.Verdict != VerdictOK {
 		t.Fatalf("verdict = %q, want ok", got.Verdict)
@@ -30,10 +39,8 @@ func TestGradeSessionOKWhenObservedMatchesIntended(t *testing.T) {
 }
 
 func TestGradeSessionCollisionWhenObservedDiffersFromIntended(t *testing.T) {
-	home := t.TempDir()
-	writeEnvConfig(t, home, "ctx-1", "env-595") // clobbered by a peer session
-
-	got := GradeSession(SessionResult{Session: 1, HomeDir: home}, "env-596", observeEnv)
+	// env-595 was clobbered in by a peer session
+	got := GradeSession(SessionResult{Session: 1}, "env-596", observeConst("env-595"))
 
 	if got.Verdict != VerdictCollision {
 		t.Fatalf("verdict = %q, want collision", got.Verdict)
@@ -46,11 +53,10 @@ func TestGradeSessionCollisionWhenObservedDiffersFromIntended(t *testing.T) {
 	}
 }
 
-func TestGradeSessionCorruptionWhenConfigUnparseable(t *testing.T) {
-	home := t.TempDir()
-	writeConfig(t, home, `{"current_context": "ctx-1", "contexts": {`) // torn write
+func TestGradeSessionCorruptionWhenProbeReportsTornConfig(t *testing.T) {
+	torn := Invocation{Phase: PhaseProbe, Command: probeEnvListCmd, ExitCode: 1, Stderr: tornFileStderr}
 
-	got := GradeSession(SessionResult{Session: 0, HomeDir: home}, "env-596", observeEnv)
+	got := GradeSession(probeResult(torn), "env-596", observeConst("env-596"))
 
 	if got.Verdict != VerdictCorruption {
 		t.Fatalf("verdict = %q, want corruption", got.Verdict)
@@ -61,46 +67,76 @@ func TestGradeSessionCorruptionWhenConfigUnparseable(t *testing.T) {
 }
 
 func TestGradeSessionErrorWhenInvocationFailedDoesNotCountAsCollision(t *testing.T) {
-	home := t.TempDir()
-	// config genuinely disagrees with intent - without the error short-circuit this would grade as
-	// a real collision, so this proves error wins priority rather than merely absence of "ok".
-	writeEnvConfig(t, home, "ctx-1", "env-595")
-
+	// the observed value genuinely disagrees with intent - without the error short-circuit this would
+	// grade as a real collision, so this proves error wins priority rather than merely absence of "ok".
 	got := GradeSession(SessionResult{
 		Session:     0,
-		HomeDir:     home,
 		Invocations: []Invocation{{Command: "login --url http://mock", ExitCode: 1, Stderr: "connection refused"}},
-	}, "env-596", observeEnv)
+	}, "env-596", observeConst("env-595"))
 
 	if got.Verdict != VerdictError {
 		t.Fatalf("verdict = %q, want error", got.Verdict)
 	}
 	if got.Observed != "" {
-		t.Fatalf("observed env = %q, want empty on error (never got to grade the config)", got.Observed)
+		t.Fatalf("observed env = %q, want empty on error (never got to observe)", got.Observed)
 	}
 	if got.Detail == "" {
 		t.Fatalf("expected a non-empty detail explaining the failing invocation")
 	}
 }
 
-func TestGradeTrialAllPassedOnlyWhenEverySessionOK(t *testing.T) {
-	home1, home2 := t.TempDir(), t.TempDir()
-	// The grade closure always grades against an empty intent, so an empty observed env is what
-	// "passes" here; a non-empty one collides.
-	writeEnvConfig(t, home1, "ctx-1", "")
-	writeEnvConfig(t, home2, "ctx-1", "env-595")
+func TestGradeSessionReadsProbes(t *testing.T) {
+	ok := Invocation{Phase: PhaseProbe, Command: probeEnvListCmd}
+	torn := Invocation{Phase: PhaseProbe, Command: probeEnvListCmd, ExitCode: 1, Stderr: tornFileStderr}
+	outage := Invocation{Phase: PhaseProbe, Command: probeEnvListCmd, ExitCode: 1, Stderr: "connection refused"}
+	loggedOut := Invocation{Phase: PhaseProbe, Command: probeEnvListCmd, ExitCode: 1, Stderr: loggedOutStderr}
+	contendFail := Invocation{Phase: PhaseContend, Command: "environment use env-1", ExitCode: 1, Stderr: "boom"}
+	tests := []struct {
+		name string
+		r    SessionResult
+		obs  string
+		want Verdict
+	}{
+		{"match", probeResult(ok), "env-1", VerdictOK},
+		{"mismatch", probeResult(ok), "env-2", VerdictCollision},
+		{"torn file", probeResult(torn), "env-1", VerdictCorruption},
+		{"mock outage is not an observation", probeResult(outage), "env-1", VerdictError},
+		{"logged-out probe is an observation", probeResult(loggedOut), "logged out", VerdictCollision},
+		{"failed contend step", probeResult(contendFail, ok), "env-1", VerdictError},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := GradeSession(tc.r, "env-1", observeConst(tc.obs))
 
+			if got.Verdict != tc.want {
+				t.Errorf("verdict = %s (%s), want %s", got.Verdict, got.Detail, tc.want)
+			}
+		})
+	}
+}
+
+func TestRefusedForLogout(t *testing.T) {
+	refused := probeResult(Invocation{Phase: PhaseContend, ExitCode: 1, Stderr: loggedOutStderr})
+	other := probeResult(Invocation{Phase: PhaseContend, ExitCode: 1, Stderr: "boom"})
+	clean := probeResult(Invocation{Phase: PhaseContend})
+
+	if !RefusedForLogout(refused) || RefusedForLogout(other) || RefusedForLogout(clean) {
+		t.Error("RefusedForLogout should be true only for a contend step refused with the login error")
+	}
+}
+
+func TestGradeTrialAllPassedOnlyWhenEverySessionOK(t *testing.T) {
+	// the grade closure always grades against an empty intent, so an empty observed env is what
+	// "passes" here; a non-empty one collides.
+	observed := []string{"", "env-595"}
 	grade := func(results []SessionResult) []SessionOutcome {
 		outs := make([]SessionOutcome, len(results))
 		for i, r := range results {
-			outs[i] = GradeSession(r, "", func(r SessionResult) (string, error) { return ReadActiveEnvironment(r.HomeDir) })
+			outs[i] = GradeSession(r, "", func(r SessionResult) (string, error) { return observed[r.Session], nil })
 		}
 		return outs
 	}
-	trial := GradeTrial(0, []SessionResult{
-		{Session: 0, HomeDir: home1},
-		{Session: 1, HomeDir: home2},
-	}, grade)
+	trial := GradeTrial(0, []SessionResult{{Session: 0}, {Session: 1}}, grade)
 
 	if trial.AllPassed {
 		t.Fatalf("expected AllPassed = false when one session collided")

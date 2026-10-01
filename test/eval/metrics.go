@@ -43,28 +43,38 @@ type CellMetrics struct {
 	PassCaretK     float64 `json:"pass_caret_k"`
 }
 
-// GradeSession applies the error > corruption > collision > ok ladder to one session. A failed
-// invocation always wins; then config integrity; then observe reads the scenario-relevant state and
-// the session passes when it equals intent. observe is the only scenario-specific part.
+// GradeSession applies the error > corruption > collision > ok ladder to one session. Workload
+// failures win; then probe signals (corrupt state, or a probe that failed for an unknown reason);
+// then observe interprets the probes and the session passes when it equals intent.
 func GradeSession(r SessionResult, intent string, observe func(SessionResult) (string, error)) SessionOutcome {
 	outcome := SessionOutcome{Session: r.Session, Label: r.Label, Intent: intent, Invocations: r.Invocations}
 
 	for _, inv := range r.Invocations {
-		if inv.Failed() {
+		if inv.Phase != PhaseProbe && inv.Failed() {
 			outcome.Verdict = VerdictError
 			outcome.Detail = fmt.Sprintf("%q failed: %s", inv.Command, failureReason(inv))
 			return outcome
 		}
 	}
-	if err := GradeConfigIntegrity(r.HomeDir); err != nil {
-		outcome.Verdict = VerdictCorruption
-		outcome.Detail = fmt.Sprintf("config was unparseable or incomplete: %v", err)
-		return outcome
+	for _, inv := range r.Invocations {
+		if inv.Phase != PhaseProbe {
+			continue
+		}
+		switch Classify(inv) {
+		case SignalCorrupt:
+			outcome.Verdict = VerdictCorruption
+			outcome.Detail = fmt.Sprintf("probe %q reported corrupted state: %s", inv.Command, failureReason(inv))
+			return outcome
+		case SignalUnknown:
+			outcome.Verdict = VerdictError
+			outcome.Detail = fmt.Sprintf("probe %q failed unexpectedly: %s", inv.Command, failureReason(inv))
+			return outcome
+		}
 	}
 	observed, err := observe(r)
 	if err != nil {
-		outcome.Verdict = VerdictCorruption
-		outcome.Detail = fmt.Sprintf("could not read state: %v", err)
+		outcome.Verdict = VerdictError
+		outcome.Detail = fmt.Sprintf("could not interpret probes: %v", err)
 		return outcome
 	}
 	outcome.Observed = observed
