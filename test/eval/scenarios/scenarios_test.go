@@ -3,23 +3,16 @@
 package scenarios
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/confluentinc/cli/v4/test/eval"
 )
 
-func writeConfig(t *testing.T, home, body string) {
-	t.Helper()
-	dir := filepath.Join(home, ".confluent")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
+func probe(cmd, stdout, stderr string, exit int) eval.Invocation {
+	return eval.Invocation{Phase: eval.PhaseProbe, Command: cmd, Stdout: stdout, Stderr: stderr, ExitCode: exit}
 }
+
+const loggedOutStderr = "Error: you must log in to Confluent Cloud to use this command"
 
 func TestLoginStepCarriesURL(t *testing.T) {
 	if got := loginStep("http://127.0.0.1:9000"); got != "login --url http://127.0.0.1:9000" {
@@ -27,38 +20,86 @@ func TestLoginStepCarriesURL(t *testing.T) {
 	}
 }
 
-func TestObserveActiveEnvironmentReadsSessionHome(t *testing.T) {
-	home := t.TempDir()
-	writeConfig(t, home, `{"current_context":"ctx","contexts":{"ctx":{"current_environment":"env-596"}}}`)
+func TestObserveCurrent(t *testing.T) {
+	selected := eval.SessionResult{Invocations: []eval.Invocation{probe(probeEnvList, `[{"id":"env-596","is_current":true}]`, "", 0)}}
+	loggedOut := eval.SessionResult{Invocations: []eval.Invocation{probe(probeEnvList, "", loggedOutStderr, 1)}}
 
-	got, err := observeActiveEnvironment(eval.SessionResult{HomeDir: home})
-
+	got, err := observeCurrent(probeEnvList)(selected)
 	if err != nil || got != "env-596" {
-		t.Errorf("observeActiveEnvironment = %q, %v; want env-596", got, err)
+		t.Errorf("selected = %q, %v", got, err)
+	}
+	got, err = observeCurrent(probeEnvList)(loggedOut)
+	if err != nil || got != "logged out" {
+		t.Errorf("logged out = %q, %v", got, err)
+	}
+	if _, err := observeCurrent(probeEnvList)(eval.SessionResult{}); err == nil {
+		t.Error("expected an error when the probe never ran")
+	}
+}
+
+func TestObserveKeyStored(t *testing.T) {
+	use := "api-key use K --resource lkc-cool1"
+	cases := map[string]eval.Invocation{
+		"stored":     probe(use, "", "", 0),
+		"missing":    probe(use, "", `Error: no API secret for API key "K" of resource "lkc-cool1" stored in local CLI state`, 1),
+		"logged out": probe(use, "", loggedOutStderr, 1),
+	}
+	for want, inv := range cases {
+		got, err := observeKeyStored(use)(eval.SessionResult{Invocations: []eval.Invocation{inv}})
+
+		if err != nil || got != want {
+			t.Errorf("%s: got %q, %v", want, got, err)
+		}
 	}
 }
 
 func TestAuthRaceWorkerLoggedOutIsNotOK(t *testing.T) {
-	home := t.TempDir()
-	writeConfig(t, home, `{"current_context":"ctx","contexts":{"ctx":{"current_environment":"env-596"}},"context_states":{"ctx":{"auth_token":""}}}`)
-	results := []eval.SessionResult{{Session: 0, HomeDir: home}, {Session: 1, HomeDir: home}}
+	worker := eval.SessionResult{Session: 0, Invocations: []eval.Invocation{probe(probeEnvList, "", loggedOutStderr, 1)}}
+	leaver := eval.SessionResult{Session: 1, Invocations: []eval.Invocation{probe(probeEnvList, "", loggedOutStderr, 1)}}
 
-	outs := authRace.Grade(results)
+	outs := authRace.Grade([]eval.SessionResult{worker, leaver})
 
 	if outs[0].Verdict == eval.VerdictOK {
-		t.Errorf("worker kept its environment but lost its credentials; want a non-ok verdict, got %s (observed %q)", outs[0].Verdict, outs[0].Observed)
+		t.Errorf("worker lost its login; want non-ok, got %s", outs[0].Verdict)
+	}
+	if outs[1].Verdict != eval.VerdictOK {
+		t.Errorf("logout session ended logged out; want ok, got %s (%s)", outs[1].Verdict, outs[1].Detail)
 	}
 }
 
 func TestMixedWorkloadEnvSessionLoggedOutIsNotOK(t *testing.T) {
-	home := t.TempDir()
-	writeConfig(t, home, `{"current_context":"ctx","contexts":{"ctx":{"current_environment":"env-596"}},"context_states":{"ctx":{"auth_token":""}}}`)
-	results := []eval.SessionResult{{Session: 0, HomeDir: home}, {Session: 1, HomeDir: home}, {Session: 2, HomeDir: home}}
+	const useKey = "api-key use MYKEY1"
+	envSession := eval.SessionResult{Session: 0, Invocations: []eval.Invocation{probe(probeEnvList, "", loggedOutStderr, 1)}}
+	keySession := eval.SessionResult{Session: 1, Invocations: []eval.Invocation{
+		{Phase: eval.PhaseContend, Command: "api-key create --resource global", Stdout: "API Key: MYKEY1\n"},
+		probe(useKey, "", "", 0),
+	}}
+	leaver := eval.SessionResult{Session: 2, Invocations: []eval.Invocation{probe(probeEnvList, "", loggedOutStderr, 1)}}
 
-	outs := mixedWorkload.Grade(results)
+	outs := mixedWorkload.Grade([]eval.SessionResult{envSession, keySession, leaver})
 
 	if outs[0].Verdict == eval.VerdictOK {
-		t.Errorf("env session kept its environment but lost its credentials; want a non-ok verdict, got %s (observed %q)", outs[0].Verdict, outs[0].Observed)
+		t.Errorf("env session lost its login; want non-ok, got %s", outs[0].Verdict)
+	}
+	if outs[1].Verdict != eval.VerdictOK {
+		t.Errorf("key session kept its key; want ok, got %s (%s)", outs[1].Verdict, outs[1].Detail)
+	}
+	if outs[2].Verdict != eval.VerdictOK {
+		t.Errorf("logout session ended logged out; want ok, got %s (%s)", outs[2].Verdict, outs[2].Detail)
+	}
+}
+
+func TestSelectionCrossFieldGradesFromClusterAndPoolLists(t *testing.T) {
+	cluster := eval.SessionResult{Session: 0, Invocations: []eval.Invocation{probe(probeClusterList, `[{"id":"lkc-123","is_current":true}]`, "", 0)}}
+	pool := eval.SessionResult{Session: 1, Invocations: []eval.Invocation{probe(probePoolList, `[{"id":"lfcp-123456","is_current":false}]`, "", 0)}}
+
+	outs := selectionCrossField.Grade([]eval.SessionResult{cluster, pool})
+
+	if outs[0].Verdict != eval.VerdictOK {
+		t.Errorf("cluster selection kept; want ok, got %s (%s)", outs[0].Verdict, outs[0].Detail)
+	}
+	if outs[1].Verdict != eval.VerdictCollision {
+		t.Errorf("pool selection dropped; want collision, got %s (%s)", outs[1].Verdict, outs[1].Detail)
 	}
 }
 
@@ -72,14 +113,25 @@ func TestCreatedGlobalKeyParsesStdout(t *testing.T) {
 	}
 }
 
+func TestKeyProbeUsesCreatedKey(t *testing.T) {
+	created := eval.SessionResult{Invocations: []eval.Invocation{{Command: "api-key create --resource global", Stdout: "API Key: MYKEY3\n"}}}
+
+	got := keyProbe(created)
+
+	if len(got) != 1 || got[0] != "api-key use MYKEY3" {
+		t.Errorf("keyProbe = %v", got)
+	}
+	if got := keyProbe(eval.SessionResult{}); got != nil {
+		t.Errorf("no created key should probe nothing, got %v", got)
+	}
+}
+
 func TestCrudEmptyKeyIsNotSilentlyOK(t *testing.T) {
-	home := t.TempDir()
-	writeConfig(t, home, `{"current_context":"ctx","contexts":{"ctx":{"global_api_keys":{}}}}`)
-	r := eval.SessionResult{Session: 0, HomeDir: home, Invocations: []eval.Invocation{{Command: "api-key create --resource global", Stdout: "no key here", ExitCode: 0}}}
+	r := eval.SessionResult{Invocations: []eval.Invocation{{Phase: eval.PhaseContend, Command: "api-key create --resource global", Stdout: "no key here"}}}
 
-	out := eval.GradeSession(r, "", observeGlobalKeyPresent(""))
+	outs := crudLostUpdate.Grade([]eval.SessionResult{r, r})
 
-	if out.Verdict == eval.VerdictOK {
-		t.Fatalf("empty parsed key must not grade OK (would mask a dropped key); got %s", out.Verdict)
+	if outs[0].Verdict == eval.VerdictOK {
+		t.Fatalf("an unparsed key must not grade ok; got %s", outs[0].Verdict)
 	}
 }

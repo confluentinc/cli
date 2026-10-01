@@ -29,22 +29,51 @@ func loginStep(cloudURL string) string {
 	return "login --url " + cloudURL
 }
 
-// observeActiveEnvironment reports the session's current context's active environment.
-func observeActiveEnvironment(r eval.SessionResult) (string, error) {
-	return eval.ReadActiveEnvironment(r.HomeDir)
+const (
+	probeEnvList     = "environment list -o json"
+	probeClusterList = "kafka cluster list -o json"
+	probePoolList    = "flink compute-pool list -o json"
+)
+
+// probes returns a fixed probe list for a session.
+func probes(cmds ...string) func(eval.SessionResult) []string {
+	return func(eval.SessionResult) []string { return cmds }
 }
 
-// observeLoggedInEnvironment reports the session's active environment, or "logged out" when a
-// concurrent logout cleared its credentials even though the environment survived.
-func observeLoggedInEnvironment(r eval.SessionResult) (string, error) {
-	cleared, err := eval.CredsCleared(r.HomeDir)
-	if err != nil {
-		return "", err
+// observeCurrent reads the current resource id from a list probe, or "logged out".
+func observeCurrent(prefix string) func(eval.SessionResult) (string, error) {
+	return func(r eval.SessionResult) (string, error) {
+		inv, ok := eval.ProbeOf(r, prefix)
+		if !ok {
+			return "", fmt.Errorf("probe %q did not run", prefix)
+		}
+		switch eval.Classify(inv) {
+		case eval.SignalOK:
+			return eval.CurrentID(inv.Stdout)
+		case eval.SignalLoggedOut:
+			return "logged out", nil
+		}
+		return "", fmt.Errorf("probe %q: unexpected result %q", prefix, eval.Classify(inv))
 	}
-	if cleared {
-		return "logged out", nil
+}
+
+// observeKeyStored reports whether an `api-key use` probe found the key's secret stored locally.
+func observeKeyStored(useCmd string) func(eval.SessionResult) (string, error) {
+	return func(r eval.SessionResult) (string, error) {
+		inv, ok := eval.ProbeOf(r, useCmd)
+		if !ok {
+			return "", fmt.Errorf("probe %q did not run", useCmd)
+		}
+		switch eval.Classify(inv) {
+		case eval.SignalOK:
+			return "stored", nil
+		case eval.SignalMissing:
+			return "missing", nil
+		case eval.SignalLoggedOut:
+			return "logged out", nil
+		}
+		return "", fmt.Errorf("probe %q: unexpected result %q", useCmd, eval.Classify(inv))
 	}
-	return observeActiveEnvironment(r)
 }
 
 var apiKeyPattern = regexp.MustCompile(`MYKEY[0-9]+`)
@@ -59,36 +88,22 @@ func createdGlobalKey(r eval.SessionResult) string {
 	return ""
 }
 
-// observeGlobalKeyPresent returns an observe probe for a session's own created global api-key. A key
-// that never parsed from stdout is treated as a read error (routes to a visible corruption verdict),
-// so a stdout-format change can't silently mask a dropped key as OK.
-func observeGlobalKeyPresent(key string) func(eval.SessionResult) (string, error) {
-	return func(r eval.SessionResult) (string, error) {
-		if key == "" {
-			return "", fmt.Errorf("no created api-key parsed from stdout")
-		}
-		present, err := eval.GlobalAPIKeyPresent(r.HomeDir, key)
-		if err != nil {
-			return "", err
-		}
-		if present {
-			return key, nil
-		}
-		return "", nil
+// keyProbe probes the session's own created key; with no parsed key there is nothing to probe.
+func keyProbe(r eval.SessionResult) []string {
+	if key := createdGlobalKey(r); key != "" {
+		return []string{"api-key use " + key}
 	}
+	return nil
 }
 
-// observeCredsCleared returns an observe probe that reports whether the session's context is logged
-// out ("cleared") or still has credentials ("resurrected" by a concurrent write).
-func observeCredsCleared() func(eval.SessionResult) (string, error) {
-	return func(r eval.SessionResult) (string, error) {
-		cleared, err := eval.CredsCleared(r.HomeDir)
-		if err != nil {
-			return "", err
-		}
-		if cleared {
-			return "cleared", nil
-		}
-		return "resurrected", nil
+// gradeKeyStored grades a key-creating session. A key that never parsed from stdout is an error, so
+// a stdout-format change can't mask a dropped key as OK.
+func gradeKeyStored(r eval.SessionResult) eval.SessionOutcome {
+	key := createdGlobalKey(r)
+	if key == "" {
+		return eval.GradeSession(r, "stored", func(eval.SessionResult) (string, error) {
+			return "", fmt.Errorf("no created api-key parsed from stdout")
+		})
 	}
+	return eval.GradeSession(r, "stored", observeKeyStored("api-key use "+key))
 }

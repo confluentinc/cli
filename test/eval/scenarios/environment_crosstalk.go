@@ -20,6 +20,7 @@ var environmentCrosstalk = eval.Scenario{
 				Label:   fmt.Sprintf("uses %s", env),
 				Setup:   []string{loginStep(cloudURL)},
 				Contend: []string{"environment use " + env},
+				Probe:   probes(probeEnvList),
 			}
 		}
 		return scripts
@@ -27,7 +28,7 @@ var environmentCrosstalk = eval.Scenario{
 	Grade: func(results []eval.SessionResult) []eval.SessionOutcome {
 		outs := make([]eval.SessionOutcome, len(results))
 		for i, r := range results {
-			outs[i] = eval.GradeSession(r, crosstalkEnvs[i], observeActiveEnvironment)
+			outs[i] = eval.GradeSession(r, crosstalkEnvs[i], observeCurrent(probeEnvList))
 		}
 		return outs
 	},
