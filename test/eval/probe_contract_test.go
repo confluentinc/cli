@@ -23,20 +23,13 @@ func TestProbeContract(t *testing.T) {
 		inv := run(bin, env, args)
 		return inv.Stdout, inv.Stderr, inv.ExitCode
 	}
-	// list probes return an array; `describe` with no argument returns the current resource as an
-	// object (the mock's cluster list is per-environment and omits lkc-12345, so describe is used).
 	currentOf := func(stdout string) string {
-		type row struct {
+		var rows []struct {
 			ID        string `json:"id"`
 			IsCurrent bool   `json:"is_current"`
 		}
-		var rows []row
 		if err := json.Unmarshal([]byte(stdout), &rows); err != nil {
-			var one row
-			if err := json.Unmarshal([]byte(stdout), &one); err != nil {
-				t.Fatalf("not a JSON list or object: %v\n%s", err, stdout)
-			}
-			rows = []row{one}
+			t.Fatalf("not a JSON list: %v\n%s", err, stdout)
 		}
 		for _, r := range rows {
 			if r.IsCurrent {
@@ -52,14 +45,14 @@ func TestProbeContract(t *testing.T) {
 	if _, e, x := step("login --url " + backend.GetCloudUrl()); x != 0 {
 		t.Fatalf("login: %s", e)
 	}
-	for _, s := range []string{"environment use env-596", "kafka cluster use lkc-12345", "flink compute-pool use lfcp-123456"} {
+	for _, s := range []string{"environment use env-596", "kafka cluster use lkc-123", "flink compute-pool use lfcp-123456"} {
 		if _, e, x := step(s); x != 0 {
 			t.Fatalf("%s: %s", s, e)
 		}
 	}
 	for probe, want := range map[string]string{
 		"environment list -o json":        "env-596",
-		"kafka cluster describe -o json":  "lkc-12345",
+		"kafka cluster list -o json":      "lkc-123",
 		"flink compute-pool list -o json": "lfcp-123456",
 	} {
 		o, e, x := step(probe)
