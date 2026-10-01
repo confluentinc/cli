@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -160,4 +161,83 @@ func TestGradeSessionCarriesLabelFromSessionResult(t *testing.T) {
 	if out.Label != "logs out" {
 		t.Errorf("expected Label to carry through to the outcome, got %q", out.Label)
 	}
+}
+
+func TestRunScenarioRunsProbesAfterAllContendOnACopy(t *testing.T) {
+	// Arrange: shared home; probes record the HOME they ran under and whether every contend step had
+	// finished.
+	root := t.TempDir()
+	p := NewSharedProvisioner(root)
+	var contended atomic.Int32
+	var probeHomes []string
+	var mu sync.Mutex
+	scripts := []SessionScript{
+		{Contend: []string{"contend a"}, Probe: func(SessionResult) []string { return []string{"probe a"} }},
+		{Contend: []string{"contend b"}, Probe: func(SessionResult) []string { return []string{"probe b"} }},
+	}
+	var early atomic.Int32
+	run := func(bin string, env []string, args string) Invocation {
+		switch {
+		case strings.HasPrefix(args, "contend"):
+			time.Sleep(10 * time.Millisecond)
+			contended.Add(1)
+		case strings.HasPrefix(args, "probe"):
+			if contended.Load() != 2 {
+				early.Add(1)
+			}
+			mu.Lock()
+			probeHomes = append(probeHomes, envValue(env, "HOME"))
+			mu.Unlock()
+		}
+		return Invocation{Command: args}
+	}
+
+	// Act
+	results := RunScenario("bin", p, scripts, run)
+
+	// Assert
+	if early.Load() != 0 {
+		t.Error("a probe ran before every contend step finished")
+	}
+	for _, h := range probeHomes {
+		if h == root {
+			t.Errorf("probe ran in the graded home %q, want a copy", h)
+		}
+	}
+	for i, r := range results {
+		last := r.Invocations[len(r.Invocations)-1]
+		if last.Phase != PhaseProbe || r.Invocations[0].Phase != PhaseContend {
+			t.Errorf("session %d phases = %v, want contend then probe", i, phases(r))
+		}
+	}
+}
+
+func TestRunScenarioSkipsProbesWhenSetupFailed(t *testing.T) {
+	p := NewIsolatedProvisioner(t.TempDir())
+	scripts := []SessionScript{{Setup: []string{"setup"}, Probe: func(SessionResult) []string { return []string{"probe"} }}}
+	run := func(bin string, env []string, args string) Invocation { return Invocation{Command: args, ExitCode: 1} }
+
+	results := RunScenario("bin", p, scripts, run)
+
+	if n := len(results[0].Invocations); n != 1 {
+		t.Errorf("ran %d invocations, want only the failed setup step", n)
+	}
+}
+
+func envValue(env []string, key string) string {
+	v := ""
+	for _, kv := range env {
+		if strings.HasPrefix(kv, key+"=") {
+			v = strings.TrimPrefix(kv, key+"=")
+		}
+	}
+	return v
+}
+
+func phases(r SessionResult) []Phase {
+	var out []Phase
+	for _, inv := range r.Invocations {
+		out = append(out, inv.Phase)
+	}
+	return out
 }

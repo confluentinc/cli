@@ -65,3 +65,13 @@ func CurrentID(stdout string) (string, error) {
 	}
 	return "", nil
 }
+
+// ProbeOf returns the session's first probe invocation whose command starts with prefix.
+func ProbeOf(r SessionResult, prefix string) (Invocation, bool) {
+	for _, inv := range r.Invocations {
+		if inv.Phase == PhaseProbe && strings.HasPrefix(inv.Command, prefix) {
+			return inv, true
+		}
+	}
+	return Invocation{}, false
+}
