@@ -247,10 +247,18 @@ func TestWriteHTMLReportGeneratesIndexAndScenarioPages(t *testing.T) {
 	if !strings.Contains(index, "clean runs") {
 		t.Fatalf("index.html missing \"clean runs\" wording: %q", index)
 	}
-	for _, want := range []string{`<table class="matrix">`, `class="legend meta"`} {
-		if !strings.Contains(index, want) {
-			t.Fatalf("index.html missing %q: %q", want, index)
+	matrixStart := strings.Index(index, `<table class="matrix">`)
+	if matrixStart < 0 {
+		t.Fatalf("index.html has no matrix table: %q", index)
+	}
+	matrixSection := index[matrixStart : matrixStart+strings.Index(index[matrixStart:], "</table>")]
+	for _, want := range []string{`href="abc1234--environment-crosstalk.html"`, `0 / 1`} {
+		if !strings.Contains(matrixSection, want) {
+			t.Fatalf("matrix section missing %q: %q", want, matrixSection)
 		}
+	}
+	if !strings.Contains(index, `class="legend meta"`) {
+		t.Fatalf("index.html missing the legend: %q", index)
 	}
 
 	for _, want := range []string{
@@ -337,5 +345,133 @@ func TestMatrixLabelsTipCellsByExpectation(t *testing.T) {
 	}
 	if rows[0].Cells[1].Href != "tip--a.html" {
 		t.Errorf("href = %q, want the drill-down page", rows[0].Cells[1].Href)
+	}
+}
+
+func matrixScenario(name, tip string, shared, isolated CellReport) ScenarioReport {
+	return ScenarioReport{Name: name, Tip: tip, Cells: []CellReport{shared, isolated}}
+}
+
+var (
+	matrixDirtyShared = CellReport{Name: "shared", Metrics: CellMetrics{Trials: 10, CollisionRate: 0.5}}
+	matrixErrorShared = CellReport{Name: "shared", Metrics: CellMetrics{Trials: 10, ErrorRate: 0.2, PassCaretK: 0.8}}
+	matrixCleanShared = CellReport{Name: "shared", Metrics: CellMetrics{Trials: 10, PassCaretK: 1}}
+	matrixCleanIso    = CellReport{Name: "isolated", Metrics: CellMetrics{Trials: 10, PassCaretK: 1}}
+)
+
+func TestMatrixTipBadgeFollowsTheHarnessAssertion(t *testing.T) {
+	r := Report{Builds: []BuildReport{
+		{Label: "main", Scenarios: []ScenarioReport{matrixScenario("a", "still broken", matrixDirtyShared, matrixCleanIso)}},
+		{Label: "tip", Scenarios: []ScenarioReport{matrixScenario("a", "still broken", matrixErrorShared, matrixCleanIso)}},
+	}}
+
+	rows := r.Matrix()
+
+	got := rows[0].Cells[1]
+	if got.Badge == "known" || got.Class == "known" {
+		t.Errorf("an error-only tip cell must not read as known (AssertTip flags it): %+v", got)
+	}
+	if got.Badge != "unexpected pass" {
+		t.Errorf("badge = %q, want %q", got.Badge, "unexpected pass")
+	}
+}
+
+func TestMatrixMiddleBuildsAreReportOnly(t *testing.T) {
+	r := Report{Builds: []BuildReport{
+		{Label: "b0", Scenarios: []ScenarioReport{matrixScenario("a", "fixed", matrixDirtyShared, matrixCleanIso)}},
+		{Label: "b1", Scenarios: []ScenarioReport{matrixScenario("a", "fixed", matrixDirtyShared, matrixCleanIso)}},
+		{Label: "b2", Scenarios: []ScenarioReport{matrixScenario("a", "fixed", matrixCleanShared, matrixCleanIso)}},
+	}}
+
+	cells := r.Matrix()[0].Cells
+
+	if cells[1].Badge != "" || cells[1].Class != "bad" {
+		t.Errorf("middle cell = %+v, want no badge and class bad", cells[1])
+	}
+	if cells[2].Badge != "" || cells[2].Class != "good" {
+		t.Errorf("clean fixed tip cell = %+v, want no badge and class good", cells[2])
+	}
+}
+
+func TestMatrixSingleBuildHasNoBadges(t *testing.T) {
+	r := Report{Builds: []BuildReport{
+		{Label: "only", Scenarios: []ScenarioReport{matrixScenario("a", "fixed", matrixDirtyShared, matrixCleanIso)}},
+	}}
+
+	cells := r.Matrix()[0].Cells
+
+	if len(cells) != 1 || cells[0].Badge != "" {
+		t.Errorf("cells = %+v, want one cell without a badge", cells)
+	}
+}
+
+func TestMatrixMarksAScenarioMissingFromABuild(t *testing.T) {
+	r := Report{Builds: []BuildReport{
+		{Label: "main", Scenarios: []ScenarioReport{matrixScenario("a", "fixed", matrixDirtyShared, matrixCleanIso)}},
+		{Label: "tip"},
+	}}
+
+	cell := r.Matrix()[0].Cells[1]
+
+	if cell.Text != "n/m" || cell.Class != "na" || cell.Href != "" || cell.Badge != "" {
+		t.Errorf("missing cell = %+v, want n/m, class na, no href, no badge", cell)
+	}
+}
+
+func TestMatrixKeepsScenarioAndBuildOrderAndClasses(t *testing.T) {
+	r := Report{Builds: []BuildReport{
+		{Label: "main", Scenarios: []ScenarioReport{
+			matrixScenario("z", "still broken", matrixDirtyShared, matrixCleanIso),
+			matrixScenario("a", "fixed", matrixCleanShared, matrixCleanIso),
+		}},
+		{Label: "tip", Scenarios: []ScenarioReport{
+			matrixScenario("a", "fixed", matrixCleanShared, matrixCleanIso),
+			matrixScenario("z", "still broken", matrixDirtyShared, matrixCleanIso),
+		}},
+	}}
+
+	rows := r.Matrix()
+
+	if rows[0].Scenario != "z" || rows[1].Scenario != "a" {
+		t.Errorf("rows = %q, %q, want baseline scenario order z, a", rows[0].Scenario, rows[1].Scenario)
+	}
+	if rows[0].Cells[0].Href != "main--z.html" || rows[0].Cells[1].Href != "tip--z.html" {
+		t.Errorf("columns are not in build order: %+v", rows[0].Cells)
+	}
+	if rows[0].Cells[0].Class != "bad" || rows[0].Cells[1].Class != "known" {
+		t.Errorf("z classes = %q, %q, want bad, known", rows[0].Cells[0].Class, rows[0].Cells[1].Class)
+	}
+	if rows[1].Cells[0].Class != "good" || rows[1].Cells[1].Class != "good" {
+		t.Errorf("a classes = %q, %q, want good, good", rows[1].Cells[0].Class, rows[1].Cells[1].Class)
+	}
+}
+
+func TestMatrixMissingCellsAreNotDamage(t *testing.T) {
+	sc := ScenarioReport{Name: "a", Tip: "fixed"}
+	r := Report{Builds: []BuildReport{{Label: "main", Scenarios: []ScenarioReport{sc}}}}
+
+	cell := r.Matrix()[0].Cells[0]
+
+	if cell.IsolatedAnomaly {
+		t.Error("a missing isolated cell must not read as an isolated anomaly")
+	}
+	if cell.Class != "na" {
+		t.Errorf("a missing shared cell class = %q, want na", cell.Class)
+	}
+}
+
+func TestWriteHTMLReportRendersMatrixInsideAScrollContainer(t *testing.T) {
+	dir := t.TempDir()
+
+	if err := sampleReport().WriteHTMLReport(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(dir, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `<div class="scroll"><table class="matrix">`) {
+		t.Error("matrix table is not wrapped in a scroll container")
 	}
 }

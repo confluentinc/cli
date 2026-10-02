@@ -241,14 +241,21 @@ func sharedDamage(c CellReport) string {
 // Generalizing the index to render cells by iteration is deferred until the build dimension can
 // introduce cells beyond shared/isolated.
 func cellByName(cells []CellReport, name string) CellReport {
-	for _, c := range cells {
-		if c.Name == name {
-			return c
-		}
-	}
-	return CellReport{}
+	c, _ := findCell(cells, name)
+	return c
 }
 
+// findCell reports whether the named cell exists, so a missing cell is not mistaken for damage.
+func findCell(cells []CellReport, name string) (CellReport, bool) {
+	for _, c := range cells {
+		if c.Name == name {
+			return c, true
+		}
+	}
+	return CellReport{}, false
+}
+
+// MatrixCell is one scenario-by-build cell of the comparison matrix.
 type MatrixCell struct {
 	Text            string
 	Class           string // good | bad | known | warn | na
@@ -258,6 +265,7 @@ type MatrixCell struct {
 	IsolatedAnomaly bool
 }
 
+// MatrixRow is one scenario across all builds, in build order.
 type MatrixRow struct {
 	Scenario string
 	Tip      string
@@ -280,27 +288,50 @@ func (r Report) Matrix() []MatrixRow {
 				row.Cells = append(row.Cells, MatrixCell{Text: "n/m", Class: "na", Title: "not run on this build"})
 				continue
 			}
-			shared, isolated := cellByName(sc.Cells, "shared"), cellByName(sc.Cells, "isolated")
-			clean := cellIsClean(shared.Metrics)
-			cell := MatrixCell{Text: cleanRuns(shared), Href: pageName(b.Label, sc.Name), IsolatedAnomaly: !cellIsClean(isolated.Metrics)}
-			cell.Class = map[bool]string{true: "good", false: "bad"}[clean]
-			if bi == tip {
-				switch {
-				case sc.Tip == TipFixed.String() && !clean:
-					cell.Badge, cell.Title = "REGRESSION", "expected fixed on the tip"
-				case sc.Tip == TipStillBroken.String() && !clean:
-					cell.Class, cell.Badge, cell.Title = "known", "known", "expected: only isolation fixes this"
-				case sc.Tip == TipStillBroken.String() && clean:
-					cell.Class, cell.Badge, cell.Title = "warn", "unexpected pass", "expected still broken; update the expectation"
-				case sc.Tip == TipUnmeasured.String():
-					cell.Class, cell.Badge, cell.Title = "na", "no expectation", "report-only until measured"
-				}
-			}
-			row.Cells = append(row.Cells, cell)
+			row.Cells = append(row.Cells, matrixCell(b.Label, sc, bi == tip))
 		}
 		rows = append(rows, row)
 	}
 	return rows
+}
+
+func matrixCell(build string, sc ScenarioReport, isTip bool) MatrixCell {
+	cell := MatrixCell{Href: pageName(build, sc.Name)}
+	if isolated, ok := findCell(sc.Cells, "isolated"); ok {
+		cell.IsolatedAnomaly = !cellIsClean(isolated.Metrics)
+	}
+	shared, ok := findCell(sc.Cells, "shared")
+	if !ok {
+		cell.Text, cell.Class, cell.Title = "n/m", "na", "no shared cell recorded"
+		return cell
+	}
+	clean := cellIsClean(shared.Metrics)
+	cell.Text = cleanRuns(shared)
+	cell.Class = "bad"
+	if clean {
+		cell.Class = "good"
+	}
+	if !isTip {
+		return cell
+	}
+	// the badge reuses the harness assertion so the report never disagrees with a failed run
+	expectation := tipExpectationFromString(sc.Tip)
+	met := len(AssertTip(expectation, shared.Metrics)) == 0
+	switch expectation {
+	case TipFixed:
+		if !met {
+			cell.Badge, cell.Title = "REGRESSION", "expected fixed on the tip"
+		}
+	case TipStillBroken:
+		if met {
+			cell.Class, cell.Badge, cell.Title = "known", "known", "expected: only isolation fixes this"
+		} else {
+			cell.Class, cell.Badge, cell.Title = "warn", "unexpected pass", "expected still broken; update the expectation"
+		}
+	default:
+		cell.Class, cell.Badge, cell.Title = "na", "no expectation", "report-only until measured"
+	}
+	return cell
 }
 
 func findScenario(b BuildReport, name string) (ScenarioReport, bool) {
@@ -310,4 +341,15 @@ func findScenario(b BuildReport, name string) (ScenarioReport, bool) {
 		}
 	}
 	return ScenarioReport{}, false
+}
+
+// tipExpectationFromString maps the serialized `ScenarioReport.Tip` back to its enum; anything
+// unrecognized is report-only.
+func tipExpectationFromString(s string) TipExpectation {
+	for _, e := range []TipExpectation{TipFixed, TipStillBroken} {
+		if e.String() == s {
+			return e
+		}
+	}
+	return TipUnmeasured
 }

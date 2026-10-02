@@ -13,7 +13,7 @@
     --good: #1f7a3d;
     --known: #6b4fa0;
     --warn: #a8650a;
-    --na: #8a8a8a;
+    --na: #6e6e6e;
     --code-bg: #f0f0f2;
     --tip-bg: #222;
     --tip-fg: #fff;
@@ -61,7 +61,9 @@
   .badge-error { background: #6b6b6b; }
   .good { color: var(--good); font-weight: 600; }
   .bad { color: var(--bad); font-weight: 600; }
-  .matrix td:first-child, .matrix th:first-child { position: sticky; left: 0; background: var(--card); }
+  .scroll { overflow-x: auto; }
+  .matrix td:first-child, .matrix th:first-child { position: sticky; left: 0; }
+  .matrix td:first-child { background: var(--card); }
   .known { color: var(--known); } .warn { color: var(--warn); } .na { color: var(--na); }
   td.cell-known { border: 1px dashed var(--known); }
   .tag { font-size: 0.72em; font-weight: 600; margin-left: 4px; text-transform: uppercase; }
