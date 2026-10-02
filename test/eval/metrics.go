@@ -124,26 +124,80 @@ func GradeTrial(trial int, results []SessionResult, grade func([]SessionResult) 
 	return TrialResult{Trial: trial, Sessions: sessions, AllPassed: allPassed}
 }
 
-// AssertRedSharedGreenIsolated is every scenario's expectation: shared shows state damage (a
-// collision or corruption; an error-only run does not prove crosstalk), isolated is perfectly clean.
-func AssertRedSharedGreenIsolated(shared, isolated CellMetrics) []string {
+// TipExpectation is what a scenario's shared cell should show on the stack tip. The zero value is
+// report-only so an unset expectation never asserts a guess.
+type TipExpectation int
+
+const (
+	TipUnmeasured TipExpectation = iota
+	TipFixed
+	TipStillBroken
+)
+
+func (e TipExpectation) String() string {
+	switch e {
+	case TipFixed:
+		return "fixed"
+	case TipStillBroken:
+		return "still broken"
+	default:
+		return "unmeasured"
+	}
+}
+
+// AssertIsolatedClean: per-session state must never collide, corrupt, or error.
+func AssertIsolatedClean(m CellMetrics) []string {
 	var v []string
-	if shared.CollisionRate == 0 && shared.CorruptionRate == 0 {
-		v = append(v, "expected collisions or corruptions under shared state, got none (crosstalk not demonstrated)")
+	if m.CollisionRate != 0 {
+		v = append(v, fmt.Sprintf("expected zero collisions under isolated state, got %.3f", m.CollisionRate))
 	}
-	if isolated.CollisionRate != 0 {
-		v = append(v, fmt.Sprintf("expected zero collisions under isolated state, got %.3f", isolated.CollisionRate))
+	if m.CorruptionRate != 0 {
+		v = append(v, fmt.Sprintf("expected zero corruptions under isolated state, got %.3f", m.CorruptionRate))
 	}
-	if isolated.CorruptionRate != 0 {
-		v = append(v, fmt.Sprintf("expected zero corruptions under isolated state, got %.3f", isolated.CorruptionRate))
+	if m.ErrorRate != 0 {
+		v = append(v, fmt.Sprintf("expected zero errors under isolated state, got %.3f", m.ErrorRate))
 	}
-	if isolated.ErrorRate != 0 {
-		v = append(v, fmt.Sprintf("expected zero errors under isolated state, got %.3f", isolated.ErrorRate))
-	}
-	if isolated.PassCaretK != 1.0 {
-		v = append(v, fmt.Sprintf("expected isolated pass^k = 1.0, got %.3f", isolated.PassCaretK))
+	if m.PassCaretK != 1.0 {
+		v = append(v, fmt.Sprintf("expected isolated pass^k = 1.0, got %.3f", m.PassCaretK))
 	}
 	return v
+}
+
+// AssertSharedDamaged: shared state must show a collision or corruption; an error-only run doesn't
+// demonstrate crosstalk.
+func AssertSharedDamaged(m CellMetrics) []string {
+	if m.CollisionRate == 0 && m.CorruptionRate == 0 {
+		return []string{"expected collisions or corruptions under shared state, got none (crosstalk not demonstrated)"}
+	}
+	return nil
+}
+
+// AssertSharedClean: a fixed scenario's shared cell must pass every trial.
+func AssertSharedClean(m CellMetrics) []string {
+	if m.PassCaretK != 1.0 {
+		return []string{fmt.Sprintf("expected shared pass^k = 1.0 on the tip, got %.3f (collisions %.3f, corruptions %.3f, errors %.3f)",
+			m.PassCaretK, m.CollisionRate, m.CorruptionRate, m.ErrorRate)}
+	}
+	return nil
+}
+
+func AssertTip(e TipExpectation, shared CellMetrics) []string {
+	switch e {
+	case TipFixed:
+		return AssertSharedClean(shared)
+	case TipStillBroken:
+		return AssertSharedDamaged(shared)
+	default:
+		return nil
+	}
+}
+
+// EndpointRoles returns the baseline and tip build indexes; a single build has no tip.
+func EndpointRoles(n int) (baseline, tip int) {
+	if n < 2 {
+		return 0, -1
+	}
+	return 0, n - 1
 }
 
 // Aggregate rolls graded trials into per-cell rates.

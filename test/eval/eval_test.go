@@ -77,8 +77,9 @@ func TestEval(t *testing.T) {
 		preflightLogin(t, b, cloudURL, run)
 	}
 
+	baseline, tip := eval.EndpointRoles(len(builds))
 	report := eval.Report{GeneratedAt: time.Now().UTC().Format(time.RFC3339)}
-	for _, b := range builds {
+	for bi, b := range builds {
 		br := eval.BuildReport{Label: b.Label, Ref: b.Ref, SHA: b.SHA}
 		for _, sc := range scenarios.All {
 			scripts := sc.Sessions(cloudURL)
@@ -102,11 +103,19 @@ func TestEval(t *testing.T) {
 					isolatedM = m
 				}
 			}
-			for _, v := range eval.AssertRedSharedGreenIsolated(sharedM, isolatedM) {
+			violations := eval.AssertIsolatedClean(isolatedM)
+			if bi == baseline {
+				violations = append(violations, eval.AssertSharedDamaged(sharedM)...)
+			}
+			if bi == tip {
+				violations = append(violations, eval.AssertTip(sc.Tip, sharedM)...)
+			}
+			for _, v := range violations {
 				t.Errorf("build %q scenario %q: %s", b.Label, sc.Name, v)
 			}
 			br.Scenarios = append(br.Scenarios, eval.ScenarioReport{
-				Name: sc.Name, Description: sc.Description, Sessions: len(scripts), Trials: evalTrials, Cells: cells,
+				Name: sc.Name, Description: sc.Description, Sessions: len(scripts), Trials: evalTrials,
+				Tip: sc.Tip.String(), Cells: cells,
 			})
 		}
 		report.Builds = append(report.Builds, br)

@@ -159,4 +159,6 @@ type Scenario struct {
 	Description string
 	Sessions    func(cloudURL string) []SessionScript
 	Grade       func(results []SessionResult) []SessionOutcome
+	// Tip is what the shared cell should show on the stack tip; the zero value only reports.
+	Tip TipExpectation
 }

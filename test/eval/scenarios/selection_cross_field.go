@@ -7,6 +7,7 @@ import "github.com/confluentinc/cli/v4/test/eval"
 var selectionCrossField = eval.Scenario{
 	Name:        "selection-cross-field",
 	Description: "two sessions set DIFFERENT `current_*` fields on one shared context (`kafka cluster use` vs `flink compute-pool use`); a lockless whole-file save drops one.",
+	Tip:         eval.TipFixed,
 	Sessions: func(cloudURL string) []eval.SessionScript {
 		return []eval.SessionScript{
 			{Label: "uses kafka cluster", Setup: []string{loginStep(cloudURL), "environment use " + envA}, Contend: []string{"kafka cluster use lkc-123"}, Probe: probes(probeClusterList)},

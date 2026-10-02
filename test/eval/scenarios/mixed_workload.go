@@ -7,6 +7,7 @@ import "github.com/confluentinc/cli/v4/test/eval"
 var mixedWorkload = eval.Scenario{
 	Name:        "mixed-workload",
 	Description: "three sessions doing unrelated real work on one shared context (select an env; create an api-key; use a cluster then log out); under shared state one session's work clobbers another's.",
+	Tip:         eval.TipStillBroken,
 	Sessions: func(cloudURL string) []eval.SessionScript {
 		return []eval.SessionScript{
 			{Label: "selects an environment", Setup: []string{loginStep(cloudURL)}, Contend: []string{"environment use " + envA}, Probe: probes(probeEnvList)},

@@ -25,6 +25,7 @@ type ScenarioReport struct {
 	Description string       `json:"description"`
 	Sessions    int          `json:"sessions"`
 	Trials      int          `json:"trials"`
+	Tip         string       `json:"tip"`
 	Cells       []CellReport `json:"cells"`
 }
 

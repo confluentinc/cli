@@ -208,30 +208,51 @@ func TestAggregateAllOKTrialsPassCaretKIsOne(t *testing.T) {
 	}
 }
 
-func TestAssertRedSharedGreenIsolated(t *testing.T) {
+func TestEndpointAssertions(t *testing.T) {
 	damaged := CellMetrics{CollisionRate: 0.5}
 	clean := CellMetrics{PassCaretK: 1.0}
+	errorOnly := CellMetrics{ErrorRate: 1.0}
 	tests := []struct {
-		name             string
-		shared, isolated CellMetrics
-		wantViolations   int
+		name string
+		got  []string
+		want int
 	}{
-		{"red shared, green isolated", damaged, clean, 0},
-		{"corruption alone counts as shared damage", CellMetrics{CorruptionRate: 0.2}, clean, 0},
-		{"clean shared is not a demonstration", CellMetrics{}, clean, 1},
-		{"error-only shared is not a demonstration", CellMetrics{ErrorRate: 1.0}, clean, 1},
-		{"isolated collision", damaged, CellMetrics{CollisionRate: 0.1, PassCaretK: 1.0}, 1},
-		{"isolated corruption", damaged, CellMetrics{CorruptionRate: 0.1, PassCaretK: 1.0}, 1},
-		{"isolated error", damaged, CellMetrics{ErrorRate: 0.1, PassCaretK: 1.0}, 1},
-		{"isolated flaky trial", damaged, CellMetrics{PassCaretK: 0.9}, 1},
+		{"isolated clean", AssertIsolatedClean(clean), 0},
+		{"isolated collision", AssertIsolatedClean(CellMetrics{CollisionRate: 0.1, PassCaretK: 1}), 1},
+		{"isolated error", AssertIsolatedClean(CellMetrics{ErrorRate: 0.1, PassCaretK: 1}), 1},
+		{"isolated flaky", AssertIsolatedClean(CellMetrics{PassCaretK: 0.9}), 1},
+		{"shared damaged", AssertSharedDamaged(damaged), 0},
+		{"shared corruption counts", AssertSharedDamaged(CellMetrics{CorruptionRate: 0.2}), 0},
+		{"shared error-only is not damage", AssertSharedDamaged(errorOnly), 1},
+		{"shared clean", AssertSharedClean(clean), 0},
+		{"shared clean rejects damage", AssertSharedClean(damaged), 1},
+		{"shared clean rejects errors", AssertSharedClean(CellMetrics{ErrorRate: 0.1, PassCaretK: 0.9}), 1},
+		{"tip fixed", AssertTip(TipFixed, damaged), 1},
+		{"tip still broken", AssertTip(TipStillBroken, clean), 1},
+		{"tip unmeasured is report-only", AssertTip(TipUnmeasured, damaged), 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			v := AssertRedSharedGreenIsolated(tc.shared, tc.isolated)
-
-			if len(v) != tc.wantViolations {
-				t.Errorf("got %d violation(s) %q, want %d", len(v), v, tc.wantViolations)
+			if len(tc.got) != tc.want {
+				t.Errorf("got %d violation(s) %q, want %d", len(tc.got), tc.got, tc.want)
 			}
 		})
+	}
+}
+
+func TestTipExpectationZeroValueIsReportOnly(t *testing.T) {
+	var e TipExpectation
+
+	if e != TipUnmeasured || e.String() != "unmeasured" {
+		t.Errorf("zero TipExpectation = %v (%s), want TipUnmeasured", e, e)
+	}
+}
+
+func TestEndpointRolesSkipTipForSingleBuild(t *testing.T) {
+	if b, tip := EndpointRoles(1); b != 0 || tip != -1 {
+		t.Errorf("single build roles = %d, %d; want 0, -1", b, tip)
+	}
+	if b, tip := EndpointRoles(6); b != 0 || tip != 5 {
+		t.Errorf("six builds roles = %d, %d; want 0, 5", b, tip)
 	}
 }
