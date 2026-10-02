@@ -9,7 +9,7 @@
 <p><a href="index.html">&larr; All scenarios</a></p>
 <h1>{{.Name}}</h1>
 <p>{{codeify .Description}}</p>
-<div class="meta">build <span class="mono">{{.Build}}</span> &middot; generated {{.GeneratedAt}}</div>
+<div class="meta">build <span class="mono">{{.Build.Label}}</span> &middot; generated {{.GeneratedAt}}</div>
 
 <table>
 <tr><th>Cell</th><th class="num">Trials</th><th class="num">Collision Rate</th><th class="num">Corruption Rate</th><th class="num">Error Rate</th><th class="num">Pass^k</th></tr>

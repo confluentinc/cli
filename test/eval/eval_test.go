@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -65,59 +66,98 @@ func realRun(coverDir string) eval.CommandFunc {
 }
 
 func TestEval(t *testing.T) {
-	bin := buildCLI(t)
+	builds := evalBuilds(t)
 	backend := testserver.StartTestBackend(t, false)
 	t.Cleanup(backend.Close)
 	cloudURL := backend.GetCloudUrl()
 	run := realRun(t.TempDir())
 
-	var scenarioReports []eval.ScenarioReport
-	for _, sc := range scenarios.All {
-		scripts := sc.Sessions(cloudURL)
-		var cells []eval.CellReport
-		var sharedM, isolatedM eval.CellMetrics
-		for _, cell := range []struct {
-			name string
-			make func(root string) eval.Provisioner
-		}{{"shared", eval.NewSharedProvisioner}, {"isolated", eval.NewIsolatedProvisioner}} {
-			var trials []eval.TrialResult
-			for trial := 0; trial < evalTrials; trial++ {
-				p := cell.make(t.TempDir())
-				results := eval.RunScenario(bin, p, scripts, run)
-				trials = append(trials, eval.GradeTrial(trial, results, sc.Grade))
+	report := eval.Report{GeneratedAt: time.Now().UTC().Format(time.RFC3339)}
+	for _, b := range builds {
+		preflightLogin(t, b, cloudURL, run)
+
+		br := eval.BuildReport{Label: b.Label, Ref: b.Ref, SHA: b.SHA}
+		for _, sc := range scenarios.All {
+			scripts := sc.Sessions(cloudURL)
+			var cells []eval.CellReport
+			var sharedM, isolatedM eval.CellMetrics
+			for _, cell := range []struct {
+				name string
+				make func(root string) eval.Provisioner
+			}{{"shared", eval.NewSharedProvisioner}, {"isolated", eval.NewIsolatedProvisioner}} {
+				var trials []eval.TrialResult
+				for trial := 0; trial < evalTrials; trial++ {
+					p := cell.make(t.TempDir())
+					results := eval.RunScenario(b.Bin, p, scripts, run)
+					trials = append(trials, eval.GradeTrial(trial, results, sc.Grade))
+				}
+				m := eval.Aggregate(trials)
+				cells = append(cells, eval.CellReport{Name: cell.name, Metrics: m, Trials: trials})
+				if cell.name == "shared" {
+					sharedM = m
+				} else {
+					isolatedM = m
+				}
 			}
-			m := eval.Aggregate(trials)
-			cells = append(cells, eval.CellReport{Name: cell.name, Metrics: m, Trials: trials})
-			if cell.name == "shared" {
-				sharedM = m
-			} else {
-				isolatedM = m
+			for _, v := range eval.AssertRedSharedGreenIsolated(sharedM, isolatedM) {
+				t.Errorf("build %q scenario %q: %s", b.Label, sc.Name, v)
 			}
+			br.Scenarios = append(br.Scenarios, eval.ScenarioReport{
+				Name: sc.Name, Description: sc.Description, Sessions: len(scripts), Trials: evalTrials, Cells: cells,
+			})
 		}
-		for _, v := range eval.AssertRedSharedGreenIsolated(sharedM, isolatedM) {
-			t.Errorf("scenario %q: %s", sc.Name, v)
-		}
-		scenarioReports = append(scenarioReports, eval.ScenarioReport{
-			Name: sc.Name, Description: sc.Description, Sessions: len(scripts), Trials: evalTrials, Cells: cells,
-		})
+		report.Builds = append(report.Builds, br)
 	}
 
-	report := eval.Report{Build: gitShortSHA(repoRootFromTest(t)), GeneratedAt: time.Now().UTC().Format(time.RFC3339), Scenarios: scenarioReports}
 	t.Log("\n" + report.Summary())
 	writeReport(t, report)
 }
 
+// evalBuilds returns EVAL_BUILDS annotated from the buildrefs manifest, or the current checkout as
+// a single build.
+func evalBuilds(t *testing.T) []eval.Build {
+	t.Helper()
+	spec := os.Getenv("EVAL_BUILDS")
+	if spec == "" {
+		root := repoRootFromTest(t)
+		return []eval.Build{{Label: gitShortSHA(root), Bin: buildCLI(t), SHA: gitShortSHA(root)}}
+	}
+	builds, err := eval.ParseBuilds(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := eval.ReadManifest(filepath.Join(repoRootFromTest(t), "test", "bin", "eval", "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m.Annotate(builds)
+}
+
+// fataler is the slice of testing.TB that preflight needs, so a test can observe the failure.
+type fataler interface {
+	Helper()
+	TempDir() string
+	Fatalf(format string, args ...any)
+}
+
+// preflightLogin fails fast when a build can't log in to the mock, which almost always means it
+// isn't a build-for-integration-test (isTest) binary.
+func preflightLogin(t *testing.T, b eval.Build, cloudURL string, run eval.CommandFunc) {
+	t.Helper()
+	preflightLoginTB(t, b, cloudURL, run)
+}
+
+func preflightLoginTB(tb fataler, b eval.Build, cloudURL string, run eval.CommandFunc) {
+	tb.Helper()
+	home := tb.TempDir()
+	inv := run(b.Bin, sessionEnvForTest(home), "login --url "+cloudURL)
+	if inv.Failed() {
+		tb.Fatalf("build %q: login against the mock failed; is it a `make build-for-integration-test` binary?\n%s", b.Label, inv.Stderr)
+	}
+}
+
 func buildCLI(t *testing.T) string {
 	t.Helper()
-	// Allow running against a binary built elsewhere (e.g. from another git ref) instead of the
-	// current checkout - the seed of the v4-vs-v5 build dimension. Must be a coverage-instrumented
-	// build-for-integration-test binary, or login --url won't take the cloud path.
-	if bin := os.Getenv("EVAL_CLI_BIN"); bin != "" {
-		if _, err := os.Stat(bin); err != nil {
-			t.Fatalf("EVAL_CLI_BIN=%q not usable: %v", bin, err)
-		}
-		return bin
-	}
 	// build-for-integration-test runs from the repo root and emits test/bin/confluent.
 	repoRoot := repoRootFromTest(t)
 	target := "build-for-integration-test"
@@ -144,14 +184,9 @@ func splitArgs(s string) []string {
 	return strings.Fields(s)
 }
 
-// gitShortSHA resolves the current checkout's short SHA so the report is self-labeling for
-// cross-commit comparison. Falls back to "unknown" rather than failing the eval over a missing SHA.
+// gitShortSHA resolves the current checkout's short SHA to label the default single-build run.
+// Falls back to "unknown" rather than failing the eval over a missing SHA.
 func gitShortSHA(repoRoot string) string {
-	// Allow labeling the report with an explicit ref (e.g. the origin/main SHA when running against
-	// an origin/main-built binary via EVAL_CLI_BIN) rather than the current checkout's HEAD.
-	if label := os.Getenv("EVAL_BUILD_LABEL"); label != "" {
-		return label
-	}
 	cmd := exec.Command("git", "rev-parse", "--short", "HEAD")
 	cmd.Dir = repoRoot
 	out, err := cmd.Output()
@@ -185,27 +220,29 @@ func writeReport(t *testing.T, r eval.Report) {
 	}
 }
 
-func TestBuildCLIHonorsEvalCLIBinOverride(t *testing.T) {
-	// Arrange: a fake prebuilt binary and the override pointing at it.
-	dir := t.TempDir()
-	fake := filepath.Join(dir, "confluent")
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("EVAL_CLI_BIN", fake)
-
-	// Act
-	got := buildCLI(t)
-
-	// Assert: returned the override without building.
-	if got != fake {
-		t.Errorf("buildCLI returned %q, want the EVAL_CLI_BIN override %q", got, fake)
-	}
+// fatalRecorder records Fatalf instead of stopping the test.
+type fatalRecorder struct {
+	*testing.T
+	msg string
 }
 
-func TestGitShortSHAHonorsBuildLabelOverride(t *testing.T) {
-	t.Setenv("EVAL_BUILD_LABEL", "78f96cece")
-	if got := gitShortSHA("/nonexistent-repo-root"); got != "78f96cece" {
-		t.Errorf("gitShortSHA returned %q, want the EVAL_BUILD_LABEL override", got)
+func (f *fatalRecorder) Fatalf(format string, args ...any) {
+	f.msg = fmt.Sprintf(format, args...)
+}
+
+func TestPreflightRejectsABinaryThatCannotLogIn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as the fake binary")
+	}
+	fake := filepath.Join(t.TempDir(), "confluent")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\necho 'Error: mds login failed' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ft := &fatalRecorder{T: t}
+
+	preflightLoginTB(ft, eval.Build{Label: "plain-build", Bin: fake}, "http://127.0.0.1:1", realRun(t.TempDir()))
+
+	if !strings.Contains(ft.msg, `build "plain-build"`) {
+		t.Errorf("preflight message = %q, want it to name the build", ft.msg)
 	}
 }

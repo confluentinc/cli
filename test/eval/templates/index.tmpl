@@ -7,7 +7,7 @@
 </head>
 <body>
 <h1>CLI Eval Report</h1>
-<div class="meta">build <span class="mono">{{.Build}}</span> &middot; generated {{.GeneratedAt}} &middot; {{len .Scenarios}} scenario{{if ne (len .Scenarios) 1}}s{{end}}</div>
+<div class="meta">generated {{.GeneratedAt}} &middot; {{len .Builds}} build{{if ne (len .Builds) 1}}s{{end}}</div>
 
 <details class="glossary">
 <summary>&#9432; How these scores are calculated</summary>
@@ -24,6 +24,9 @@
 </details>
 
 {{$cleanRunsTip := "fraction of trials with zero collisions, corruptions, or errors (pass^k)"}}
+{{range .Builds}}
+{{$b := .}}
+<h2>{{.Label}}{{if .SHA}} <span class="mono">{{.SHA}}</span>{{end}}</h2>
 <table>
 <tr>
 <th>Scenario</th>
@@ -34,19 +37,20 @@
 <th></th>
 </tr>
 {{range .Scenarios}}
-{{$slug := slugify .Name}}
+{{$page := pageName $b.Label .Name}}
 {{$shared := cellByName .Cells "shared"}}
 {{$isolated := cellByName .Cells "isolated"}}
 <tr class="{{if cellClean $shared.Metrics}}clean{{else}}dirty{{end}}">
-<td><a href="{{$slug}}.html">{{.Name}}</a><br><span class="meta">{{codeify .Description}}</span></td>
+<td><a href="{{$page}}">{{.Name}}</a><br><span class="meta">{{codeify .Description}}</span></td>
 <td class="num">{{.Sessions}} &times; {{.Trials}}</td>
 <td class="num"><span class="{{if cellClean $shared.Metrics}}good{{else}}bad{{end}}">{{cleanRuns $shared}}</span></td>
 <td class="num"><span class="{{if cellClean $isolated.Metrics}}good{{else}}bad{{end}}">{{cleanRuns $isolated}}</span></td>
 <td>{{sharedDamage $shared}}</td>
-<td><a href="{{$slug}}.html">view &rarr;</a></td>
+<td><a href="{{$page}}">view &rarr;</a></td>
 </tr>
 {{end}}
 </table>
+{{end}}
 </body>
 </html>
 {{end}}

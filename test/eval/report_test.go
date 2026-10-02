@@ -12,9 +12,8 @@ import (
 
 func sampleReport() Report {
 	return Report{
-		Build:       "a1b2c3d",
 		GeneratedAt: "2026-09-16T00:00:00Z",
-		Scenarios: []ScenarioReport{
+		Builds: []BuildReport{{Label: "abc1234", SHA: "abc1234def", Scenarios: []ScenarioReport{
 			{
 				Name:        "environment-crosstalk",
 				Description: "measures environment-selection collisions under concurrent `confluent login` sessions.",
@@ -65,7 +64,7 @@ func sampleReport() Report {
 					},
 				},
 			},
-		},
+		}}},
 	}
 }
 
@@ -85,13 +84,14 @@ func TestReportWriteJSONRoundTrips(t *testing.T) {
 	if err := json.Unmarshal(data, &got); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if got.Build != r.Build || got.GeneratedAt != r.GeneratedAt {
-		t.Fatalf("round-trip mismatch on header: %+v", got)
+	if got.GeneratedAt != r.GeneratedAt || len(got.Builds) != 1 || got.Builds[0].Label != "abc1234" || got.Builds[0].SHA != "abc1234def" {
+		t.Fatalf("round-trip mismatch on header/build: %+v", got)
 	}
-	if len(got.Scenarios) != 1 || len(got.Scenarios[0].Cells) != 2 {
+	scenarios := got.Builds[0].Scenarios
+	if len(scenarios) != 1 || len(scenarios[0].Cells) != 2 {
 		t.Fatalf("round-trip mismatch on scenario/cell shape: %+v", got)
 	}
-	shared := got.Scenarios[0].Cells[0]
+	shared := scenarios[0].Cells[0]
 	if shared.Name != "shared" || shared.Metrics.CollisionRate != 0.5 {
 		t.Fatalf("round-trip mismatch on shared cell: %+v", shared)
 	}
@@ -108,6 +108,9 @@ func TestReportSummaryMentionsBothCells(t *testing.T) {
 	if !strings.Contains(s, "shared") || !strings.Contains(s, "isolated") {
 		t.Fatalf("summary missing a cell: %q", s)
 	}
+	if !strings.Contains(s, "build abc1234 (abc1234def)") {
+		t.Fatalf("summary missing the per-build header: %q", s)
+	}
 }
 
 func TestSessionRowClassTintsByVerdict(t *testing.T) {
@@ -118,6 +121,12 @@ func TestSessionRowClassTintsByVerdict(t *testing.T) {
 		if got := sessionRowClass(v); got != "dirty" {
 			t.Fatalf("sessionRowClass(%s) = %q, want dirty", v, got)
 		}
+	}
+}
+
+func TestPageName(t *testing.T) {
+	if got := pageName("split-3", "Auth Race"); got != "split-3--auth-race.html" {
+		t.Errorf("pageName = %q", got)
 	}
 }
 
@@ -223,14 +232,17 @@ func TestWriteHTMLReportGeneratesIndexAndScenarioPages(t *testing.T) {
 	}
 	index := string(indexData)
 
-	scenarioData, err := os.ReadFile(filepath.Join(dir, "environment-crosstalk.html"))
+	scenarioData, err := os.ReadFile(filepath.Join(dir, pageName("abc1234", "environment-crosstalk")))
 	if err != nil {
-		t.Fatalf("environment-crosstalk.html not written: %v", err)
+		t.Fatalf("scenario page not written: %v", err)
 	}
 	scenario := string(scenarioData)
 
-	if !strings.Contains(index, `href="environment-crosstalk.html"`) {
+	if !strings.Contains(index, `href="abc1234--environment-crosstalk.html"`) {
 		t.Fatalf("index.html does not link to the scenario page: %q", index)
+	}
+	if !strings.Contains(index, "abc1234") {
+		t.Fatalf("index.html does not show the build label: %q", index)
 	}
 	if !strings.Contains(index, "clean runs") {
 		t.Fatalf("index.html missing \"clean runs\" wording: %q", index)
@@ -242,7 +254,7 @@ func TestWriteHTMLReportGeneratesIndexAndScenarioPages(t *testing.T) {
 		"<code>",          // codeify rendered a backtick span from the description
 	} {
 		if !strings.Contains(scenario, want) {
-			t.Fatalf("environment-crosstalk.html missing %q", want)
+			t.Fatalf("scenario page missing %q", want)
 		}
 	}
 

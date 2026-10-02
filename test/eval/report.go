@@ -28,10 +28,24 @@ type ScenarioReport struct {
 	Cells       []CellReport `json:"cells"`
 }
 
+type BuildHealth struct{}
+
+type BuildReport struct {
+	Label     string           `json:"label"`
+	Ref       string           `json:"ref,omitempty"`
+	SHA       string           `json:"sha,omitempty"`
+	Scenarios []ScenarioReport `json:"scenarios"`
+	Health    BuildHealth      `json:"health"`
+}
+
 type Report struct {
-	Build       string           `json:"build"`
-	GeneratedAt string           `json:"generated_at"` // RFC3339
-	Scenarios   []ScenarioReport `json:"scenarios"`
+	GeneratedAt string        `json:"generated_at"` // RFC3339
+	Builds      []BuildReport `json:"builds"`
+}
+
+// pageName is the drill-down filename for one scenario of one build.
+func pageName(build, scenario string) string {
+	return slugify(build) + "--" + slugify(scenario) + ".html"
 }
 
 func (r Report) WriteJSON(path string) error {
@@ -59,18 +73,19 @@ var reportTemplates = template.Must(template.New("report").Funcs(template.FuncMa
 	"cleanRuns":       cleanRuns,
 	"sharedDamage":    sharedDamage,
 	"cellByName":      cellByName,
+	"pageName":        pageName,
 }).ParseFS(templatesFS, "templates/*.tmpl"))
 
-// scenarioPage is the data a scenario page renders from: the scenario itself plus the report-level
-// build metadata that the shared header on every page shows.
+// scenarioPage is the data a scenario page renders from: the scenario itself plus the build it ran
+// on and the report timestamp that the shared header on every page shows.
 type scenarioPage struct {
 	ScenarioReport
-	Build       string
+	Build       BuildReport
 	GeneratedAt string
 }
 
 // WriteHTMLReport renders the multi-page report into dir: an index.html linking to one
-// "<slug>.html" per scenario, where slug is the scenario name run through slugify.
+// `pageName` page per build and scenario.
 func (r Report) WriteHTMLReport(dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -84,15 +99,17 @@ func (r Report) WriteHTMLReport(dir string) error {
 		return err
 	}
 
-	for _, sc := range r.Scenarios {
-		buf.Reset()
-		page := scenarioPage{ScenarioReport: sc, Build: r.Build, GeneratedAt: r.GeneratedAt}
-		if err := reportTemplates.ExecuteTemplate(&buf, "scenario", page); err != nil {
-			return fmt.Errorf("render scenario %q: %w", sc.Name, err)
-		}
-		path := filepath.Join(dir, slugify(sc.Name)+".html")
-		if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
-			return err
+	for _, b := range r.Builds {
+		for _, sc := range b.Scenarios {
+			buf.Reset()
+			page := scenarioPage{ScenarioReport: sc, Build: b, GeneratedAt: r.GeneratedAt}
+			if err := reportTemplates.ExecuteTemplate(&buf, "scenario", page); err != nil {
+				return fmt.Errorf("render scenario %q of build %q: %w", sc.Name, b.Label, err)
+			}
+			path := filepath.Join(dir, pageName(b.Label, sc.Name))
+			if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -101,12 +118,15 @@ func (r Report) WriteHTMLReport(dir string) error {
 // Summary renders a short human-readable rollup for stdout/test logs.
 func (r Report) Summary() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "eval report (build %s, generated %s)\n", r.Build, r.GeneratedAt)
-	for _, sc := range r.Scenarios {
-		fmt.Fprintf(&b, "scenario: %s\n", sc.Name)
-		for _, c := range sc.Cells {
-			fmt.Fprintf(&b, "  %-9s trials=%d collision_rate=%.3f corruption_rate=%.3f error_rate=%.3f pass^k=%.3f\n",
-				c.Name, c.Metrics.Trials, c.Metrics.CollisionRate, c.Metrics.CorruptionRate, c.Metrics.ErrorRate, c.Metrics.PassCaretK)
+	fmt.Fprintf(&b, "eval report (generated %s)\n", r.GeneratedAt)
+	for _, br := range r.Builds {
+		fmt.Fprintf(&b, "build %s (%s)\n", br.Label, br.SHA)
+		for _, sc := range br.Scenarios {
+			fmt.Fprintf(&b, "scenario: %s\n", sc.Name)
+			for _, c := range sc.Cells {
+				fmt.Fprintf(&b, "  %-9s trials=%d collision_rate=%.3f corruption_rate=%.3f error_rate=%.3f pass^k=%.3f\n",
+					c.Name, c.Metrics.Trials, c.Metrics.CollisionRate, c.Metrics.CorruptionRate, c.Metrics.ErrorRate, c.Metrics.PassCaretK)
+			}
 		}
 	}
 	return b.String()
