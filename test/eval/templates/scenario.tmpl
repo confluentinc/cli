@@ -6,7 +6,7 @@
 {{template "styles" .}}
 </head>
 <body>
-<p><a href="index.html">&larr; All scenarios</a></p>
+<p><a href="index.html">All builds</a> &rsaquo; <a href="index.html#build-{{slugify .Build.Label}}">{{.Build.Label}}</a> &rsaquo; {{.Name}}</p>
 <h1>{{.Name}}</h1>
 <p>{{codeify .Description}}</p>
 <div class="meta">build <span class="mono">{{.Build.Label}}</span> &middot; generated {{.GeneratedAt}}</div>
@@ -48,7 +48,7 @@
 <summary>session {{.Session}} invocations ({{len .Invocations}})</summary>
 {{range .Invocations}}
 <div>
-<div class="mono">$ {{.Command}} <span style="color:{{if .ExitCode}}var(--bad){{else}}var(--meta){{end}}">[exit {{.ExitCode}}, {{.DurationMs}}ms]</span></div>
+<div class="mono"><span class="meta">[{{.Phase}}{{if eq .Phase "probe"}}, on a home copy{{end}}]</span> $ {{.Command}} <span style="color:{{if .ExitCode}}var(--bad){{else}}var(--meta){{end}}">[exit {{.ExitCode}}, {{.DurationMs}}ms]</span></div>
 {{if .Err}}<pre>err: {{.Err}}</pre>{{end}}
 {{if .Stdout}}<div class="stream-label">stdout</div><pre>{{.Stdout}}</pre>{{end}}
 {{if .Stderr}}<div class="stream-label">stderr</div><pre>{{.Stderr}}</pre>{{end}}

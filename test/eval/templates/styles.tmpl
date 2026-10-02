@@ -11,6 +11,9 @@
     --link: #0969da;
     --bad: #cc3333;
     --good: #1f7a3d;
+    --known: #6b4fa0;
+    --warn: #a8650a;
+    --na: #8a8a8a;
     --code-bg: #f0f0f2;
     --tip-bg: #222;
     --tip-fg: #fff;
@@ -28,6 +31,9 @@
       --link: #58a6ff;
       --bad: #ff7b72;
       --good: #4ec27a;
+      --known: #b39ddb;
+      --warn: #e0a040;
+      --na: #8a8f95;
       --code-bg: #2a2a2a;
       --tip-bg: #e6e6e6;
       --tip-fg: #111;
@@ -55,6 +61,12 @@
   .badge-error { background: #6b6b6b; }
   .good { color: var(--good); font-weight: 600; }
   .bad { color: var(--bad); font-weight: 600; }
+  .matrix td:first-child, .matrix th:first-child { position: sticky; left: 0; background: var(--card); }
+  .known { color: var(--known); } .warn { color: var(--warn); } .na { color: var(--na); }
+  td.cell-known { border: 1px dashed var(--known); }
+  .tag { font-size: 0.72em; font-weight: 600; margin-left: 4px; text-transform: uppercase; }
+  .iso-anomaly { color: var(--bad); font-size: 0.72em; margin-left: 4px; }
+  .legend span { margin-right: 16px; }
   details { margin: 0.3em 0; }
   details details { margin-left: 1.25em; }
   details.clean { border-left: 3px solid var(--good); padding-left: 0.5em; }

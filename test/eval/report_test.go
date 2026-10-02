@@ -241,16 +241,21 @@ func TestWriteHTMLReportGeneratesIndexAndScenarioPages(t *testing.T) {
 	if !strings.Contains(index, `href="abc1234--environment-crosstalk.html"`) {
 		t.Fatalf("index.html does not link to the scenario page: %q", index)
 	}
-	if !strings.Contains(index, `<h2>abc1234 <span class="mono">abc1234def</span></h2>`) {
+	if !strings.Contains(index, `<summary>abc1234 (abc1234def)</summary>`) {
 		t.Fatalf("index.html does not show the build heading: %q", index)
 	}
 	if !strings.Contains(index, "clean runs") {
 		t.Fatalf("index.html missing \"clean runs\" wording: %q", index)
 	}
+	for _, want := range []string{`<table class="matrix">`, `class="legend meta"`} {
+		if !strings.Contains(index, want) {
+			t.Fatalf("index.html missing %q: %q", want, index)
+		}
+	}
 
 	for _, want := range []string{
 		"badge-collision", // drill-down marker carried over from the single-page report
-		"All scenarios",   // back-link to index.html
+		"All builds",      // breadcrumb back to index.html
 		"<code>",          // codeify rendered a backtick span from the description
 	} {
 		if !strings.Contains(scenario, want) {
@@ -291,11 +296,46 @@ func TestWriteHTMLReportKeepsSameNamedScenariosOfDifferentBuildsApart(t *testing
 		if !strings.Contains(index, `href="`+page+`"`) {
 			t.Errorf("index.html does not link %s", page)
 		}
-		if !strings.Contains(index, "<h2>"+label+"</h2>") {
+		if !strings.Contains(index, `<details id="build-`+label+`"><summary>`+label+`</summary>`) {
 			t.Errorf("index.html missing the heading for build %q", label)
 		}
 		if !strings.Contains(string(data), `build <span class="mono">`+label+`</span>`) {
 			t.Errorf("%s does not name its own build %q", page, label)
 		}
+	}
+}
+
+func TestMatrixLabelsTipCellsByExpectation(t *testing.T) {
+	dirty := CellReport{Name: "shared", Metrics: CellMetrics{Trials: 10, CollisionRate: 0.5}}
+	clean := CellReport{Name: "shared", Metrics: CellMetrics{Trials: 10, PassCaretK: 1}}
+	iso := CellReport{Name: "isolated", Metrics: CellMetrics{Trials: 10, PassCaretK: 1}}
+	isoDirty := CellReport{Name: "isolated", Metrics: CellMetrics{Trials: 10, ErrorRate: 0.1, PassCaretK: 0.9}}
+	sc := func(name, tip string, shared, isolated CellReport) ScenarioReport {
+		return ScenarioReport{Name: name, Tip: tip, Cells: []CellReport{shared, isolated}}
+	}
+	r := Report{Builds: []BuildReport{
+		{Label: "main", Scenarios: []ScenarioReport{sc("a", "fixed", dirty, iso), sc("b", "still broken", dirty, iso), sc("c", "still broken", dirty, iso), sc("d", "unmeasured", dirty, isoDirty)}},
+		{Label: "tip", Scenarios: []ScenarioReport{sc("a", "fixed", dirty, iso), sc("b", "still broken", dirty, iso), sc("c", "still broken", clean, iso), sc("d", "unmeasured", dirty, iso)}},
+	}}
+
+	rows := r.Matrix()
+
+	if len(rows) != 4 {
+		t.Fatalf("matrix has %d rows, want 4", len(rows))
+	}
+	wantTipBadges := map[string]string{"a": "REGRESSION", "b": "known", "c": "unexpected pass", "d": "no expectation"}
+	for _, row := range rows {
+		if got := row.Cells[1].Badge; got != wantTipBadges[row.Scenario] {
+			t.Errorf("%s tip badge = %q, want %q", row.Scenario, got, wantTipBadges[row.Scenario])
+		}
+		if row.Cells[0].Badge != "" {
+			t.Errorf("%s baseline cell should carry no expectation badge, got %q", row.Scenario, row.Cells[0].Badge)
+		}
+	}
+	if !rows[3].Cells[0].IsolatedAnomaly {
+		t.Error("an isolated cell with errors should mark the matrix cell")
+	}
+	if rows[0].Cells[1].Href != "tip--a.html" {
+		t.Errorf("href = %q, want the drill-down page", rows[0].Cells[1].Href)
 	}
 }

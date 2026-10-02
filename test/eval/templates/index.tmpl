@@ -23,10 +23,28 @@
 </dl>
 </details>
 
+<div class="meta">macOS/Linux only; Windows (DPAPI) not measured; <code>isTest</code> builds (cache writers disabled); {{len .Builds}} build(s), shared pass^k shown as clean runs / trials.</div>
+<div class="legend meta">
+<span class="good">clean</span><span class="bad">damaged</span>
+<span class="bad">REGRESSION</span> tip expected fixed
+<span class="known">known</span> tip expected still broken
+<span class="warn">unexpected pass</span> update the expectation
+<span class="na">n/m</span> not measured
+<span class="iso-anomaly">iso!</span> isolated control was not clean
+</div>
+<table class="matrix">
+<tr><th>Scenario</th>{{range .Builds}}<th><a href="#build-{{slugify .Label}}">{{.Label}}</a>{{if .SHA}}<br><span class="mono meta">{{.SHA}}</span>{{end}}</th>{{end}}</tr>
+{{range .Matrix}}
+<tr><td>{{.Scenario}}<br><span class="meta">tip: {{.Tip}}</span></td>
+{{range .Cells}}<td class="num{{if eq .Class "known"}} cell-known{{end}}" title="{{.Title}}">{{if .Href}}<a href="{{.Href}}">{{end}}<span class="{{.Class}}">{{.Text}}</span>{{if .Href}}</a>{{end}}{{if .Badge}}<span class="tag {{.Class}}">{{.Badge}}</span>{{end}}{{if .IsolatedAnomaly}}<span class="iso-anomaly">iso!</span>{{end}}</td>{{end}}
+</tr>
+{{end}}
+</table>
+
 {{$cleanRunsTip := "fraction of trials with zero collisions, corruptions, or errors (pass^k)"}}
 {{range .Builds}}
 {{$b := .}}
-<h2>{{.Label}}{{if .SHA}} <span class="mono">{{.SHA}}</span>{{end}}</h2>
+<details id="build-{{slugify .Label}}"><summary>{{.Label}}{{if .SHA}} ({{.SHA}}){{end}}</summary>
 <table>
 <tr>
 <th>Scenario</th>
@@ -34,7 +52,6 @@
 <th class="num">Shared: clean runs <span class="info" tabindex="0" data-tip="{{$cleanRunsTip}}">&#9432;</span></th>
 <th class="num">Isolated: clean runs <span class="info" tabindex="0" data-tip="{{$cleanRunsTip}}">&#9432;</span></th>
 <th>Shared damage</th>
-<th></th>
 </tr>
 {{range .Scenarios}}
 {{$page := pageName $b.Label .Name}}
@@ -46,10 +63,10 @@
 <td class="num"><span class="{{if cellClean $shared.Metrics}}good{{else}}bad{{end}}">{{cleanRuns $shared}}</span></td>
 <td class="num"><span class="{{if cellClean $isolated.Metrics}}good{{else}}bad{{end}}">{{cleanRuns $isolated}}</span></td>
 <td>{{sharedDamage $shared}}</td>
-<td><a href="{{$page}}">view &rarr;</a></td>
 </tr>
 {{end}}
 </table>
+</details>
 {{end}}
 </body>
 </html>

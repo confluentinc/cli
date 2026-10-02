@@ -248,3 +248,66 @@ func cellByName(cells []CellReport, name string) CellReport {
 	}
 	return CellReport{}
 }
+
+type MatrixCell struct {
+	Text            string
+	Class           string // good | bad | known | warn | na
+	Badge           string
+	Title           string
+	Href            string
+	IsolatedAnomaly bool
+}
+
+type MatrixRow struct {
+	Scenario string
+	Tip      string
+	Cells    []MatrixCell
+}
+
+// Matrix lays out scenario rows by build columns from the shared cells. Only the tip column carries
+// an expectation badge, so a red cell's meaning is never left to color alone.
+func (r Report) Matrix() []MatrixRow {
+	if len(r.Builds) == 0 {
+		return nil
+	}
+	_, tip := EndpointRoles(len(r.Builds))
+	var rows []MatrixRow
+	for _, first := range r.Builds[0].Scenarios {
+		row := MatrixRow{Scenario: first.Name, Tip: first.Tip}
+		for bi, b := range r.Builds {
+			sc, ok := findScenario(b, first.Name)
+			if !ok {
+				row.Cells = append(row.Cells, MatrixCell{Text: "n/m", Class: "na", Title: "not run on this build"})
+				continue
+			}
+			shared, isolated := cellByName(sc.Cells, "shared"), cellByName(sc.Cells, "isolated")
+			clean := cellIsClean(shared.Metrics)
+			cell := MatrixCell{Text: cleanRuns(shared), Href: pageName(b.Label, sc.Name), IsolatedAnomaly: !cellIsClean(isolated.Metrics)}
+			cell.Class = map[bool]string{true: "good", false: "bad"}[clean]
+			if bi == tip {
+				switch {
+				case sc.Tip == TipFixed.String() && !clean:
+					cell.Badge, cell.Title = "REGRESSION", "expected fixed on the tip"
+				case sc.Tip == TipStillBroken.String() && !clean:
+					cell.Class, cell.Badge, cell.Title = "known", "known", "expected: only isolation fixes this"
+				case sc.Tip == TipStillBroken.String() && clean:
+					cell.Class, cell.Badge, cell.Title = "warn", "unexpected pass", "expected still broken; update the expectation"
+				case sc.Tip == TipUnmeasured.String():
+					cell.Class, cell.Badge, cell.Title = "na", "no expectation", "report-only until measured"
+				}
+			}
+			row.Cells = append(row.Cells, cell)
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func findScenario(b BuildReport, name string) (ScenarioReport, bool) {
+	for _, sc := range b.Scenarios {
+		if sc.Name == name {
+			return sc, true
+		}
+	}
+	return ScenarioReport{}, false
+}
