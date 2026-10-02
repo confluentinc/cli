@@ -5,6 +5,7 @@ package eval
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -20,22 +21,25 @@ func TestParseBuilds(t *testing.T) {
 		name    string
 		spec    string
 		want    []string
-		wantErr bool
+		wantErr string // substring the error must contain; empty means success
 	}{
-		{"ordered pair", "main=" + a + ",tip=" + b, []string{"main", "tip"}, false},
-		{"missing equals", "main" + a, nil, true},
-		{"empty label", "=" + a, nil, true},
-		{"empty path", "main=", nil, true},
-		{"duplicate label", "main=" + a + ",main=" + b, nil, true},
-		{"nonexistent binary", "main=" + filepath.Join(dir, "nope"), nil, true},
-		{"empty spec", "", nil, true},
+		{"ordered pair", "main=" + a + ",tip=" + b, []string{"main", "tip"}, ""},
+		{"missing equals", "main" + a, nil, "main" + a},
+		{"empty label", "=" + a, nil, "=" + a},
+		{"empty path", "main=", nil, "main="},
+		{"duplicate label", "main=" + a + ",main=" + b, nil, `duplicate label "main"`},
+		{"nonexistent binary", "main=" + filepath.Join(dir, "nope"), nil, filepath.Join(dir, "nope")},
+		{"empty spec", "", nil, "EVAL_BUILDS is empty"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := ParseBuilds(tc.spec)
 
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("err = %v, wantErr %v", err, tc.wantErr)
+			if (err != nil) != (tc.wantErr != "") {
+				t.Fatalf("err = %v, wantErr %q", err, tc.wantErr)
+			}
+			if err != nil && !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %q, want it to name %q", err, tc.wantErr)
 			}
 			if len(got) != len(tc.want) {
 				t.Fatalf("got %d builds, want %d", len(got), len(tc.want))

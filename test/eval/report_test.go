@@ -241,8 +241,8 @@ func TestWriteHTMLReportGeneratesIndexAndScenarioPages(t *testing.T) {
 	if !strings.Contains(index, `href="abc1234--environment-crosstalk.html"`) {
 		t.Fatalf("index.html does not link to the scenario page: %q", index)
 	}
-	if !strings.Contains(index, "abc1234") {
-		t.Fatalf("index.html does not show the build label: %q", index)
+	if !strings.Contains(index, `<h2>abc1234 <span class="mono">abc1234def</span></h2>`) {
+		t.Fatalf("index.html does not show the build heading: %q", index)
 	}
 	if !strings.Contains(index, "clean runs") {
 		t.Fatalf("index.html missing \"clean runs\" wording: %q", index)
@@ -261,6 +261,41 @@ func TestWriteHTMLReportGeneratesIndexAndScenarioPages(t *testing.T) {
 	for _, doc := range []string{index, scenario} {
 		if !strings.Contains(doc, "prefers-color-scheme: dark") {
 			t.Fatalf("expected page to be theme-aware (missing dark media query): %q", doc)
+		}
+	}
+}
+
+func TestWriteHTMLReportKeepsSameNamedScenariosOfDifferentBuildsApart(t *testing.T) {
+	sc := sampleReport().Builds[0].Scenarios
+	r := Report{GeneratedAt: "2026-09-16T00:00:00Z", Builds: []BuildReport{
+		{Label: "main", Scenarios: sc},
+		{Label: "tip", Scenarios: sc},
+	}}
+	dir := t.TempDir()
+
+	if err := r.WriteHTMLReport(dir); err != nil {
+		t.Fatalf("WriteHTMLReport: %v", err)
+	}
+
+	indexData, err := os.ReadFile(filepath.Join(dir, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := string(indexData)
+	for _, label := range []string{"main", "tip"} {
+		page := pageName(label, "environment-crosstalk")
+		data, err := os.ReadFile(filepath.Join(dir, page))
+		if err != nil {
+			t.Fatalf("page for build %q not written: %v", label, err)
+		}
+		if !strings.Contains(index, `href="`+page+`"`) {
+			t.Errorf("index.html does not link %s", page)
+		}
+		if !strings.Contains(index, "<h2>"+label+"</h2>") {
+			t.Errorf("index.html missing the heading for build %q", label)
+		}
+		if !strings.Contains(string(data), `build <span class="mono">`+label+`</span>`) {
+			t.Errorf("%s does not name its own build %q", page, label)
 		}
 	}
 }
