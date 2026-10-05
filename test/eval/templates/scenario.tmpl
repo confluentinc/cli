@@ -11,6 +11,7 @@
 <p>{{codeify .Description}}</p>
 <div class="meta">build <span class="mono">{{.Build.Label}}</span> &middot; generated {{.GeneratedAt}}</div>
 
+{{if .Skipped}}<p><span class="na">n/m</span> {{.Skipped}}</p>{{end}}
 <table>
 <tr><th>Cell</th><th class="num">Trials</th><th class="num">Collision Rate</th><th class="num">Corruption Rate</th><th class="num">Error Rate</th><th class="num">Pass^k</th></tr>
 {{range .Cells}}

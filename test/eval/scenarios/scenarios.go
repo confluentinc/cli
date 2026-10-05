@@ -16,6 +16,9 @@ var All = []eval.Scenario{
 	crudLostUpdate,
 	authRace,
 	mixedWorkload,
+	secretVsSelection,
+	clusterSecretPair,
+	logoutVsSecret,
 }
 
 const (
@@ -78,8 +81,8 @@ func observeKeyStored(useCmd string) func(eval.SessionResult) (string, error) {
 
 var apiKeyPattern = regexp.MustCompile(`MYKEY[0-9]+`)
 
-// createdGlobalKey extracts the mock-assigned key id this session's `api-key create` printed.
-func createdGlobalKey(r eval.SessionResult) string {
+// createdKey extracts the mock-assigned key id this session's `api-key create` printed.
+func createdKey(r eval.SessionResult) string {
 	for _, inv := range r.Invocations {
 		if m := apiKeyPattern.FindString(inv.Stdout); m != "" {
 			return m
@@ -90,7 +93,7 @@ func createdGlobalKey(r eval.SessionResult) string {
 
 // keyProbe probes the session's own created key; with no parsed key there is nothing to probe.
 func keyProbe(r eval.SessionResult) []string {
-	if key := createdGlobalKey(r); key != "" {
+	if key := createdKey(r); key != "" {
 		return []string{"api-key use " + key}
 	}
 	return nil
@@ -99,7 +102,7 @@ func keyProbe(r eval.SessionResult) []string {
 // gradeKeyStored grades a key-creating session. A key that never parsed from stdout is an error, so
 // a stdout-format change can't mask a dropped key as OK.
 func gradeKeyStored(r eval.SessionResult) eval.SessionOutcome {
-	key := createdGlobalKey(r)
+	key := createdKey(r)
 	if key == "" {
 		return eval.GradeSession(r, "stored", func(eval.SessionResult) (string, error) {
 			return "", fmt.Errorf("no created api-key parsed from stdout")

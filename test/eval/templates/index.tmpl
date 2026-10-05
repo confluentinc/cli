@@ -57,12 +57,14 @@
 {{$page := pageName $b.Label .Name}}
 {{$shared := cellByName .Cells "shared"}}
 {{$isolated := cellByName .Cells "isolated"}}
-<tr class="{{if cellClean $shared.Metrics}}clean{{else}}dirty{{end}}">
+<tr class="{{if .Skipped}}na{{else if cellClean $shared.Metrics}}clean{{else}}dirty{{end}}">
 <td><a href="{{$page}}">{{.Name}}</a><br><span class="meta">{{codeify .Description}}</span></td>
-<td class="num">{{.Sessions}} &times; {{.Trials}}</td>
+{{if .Skipped}}<td class="num">{{.Sessions}} &times; {{.Trials}}</td>
+<td class="num" colspan="3"><span class="na">n/m</span> {{.Skipped}}</td>
+{{else}}<td class="num">{{.Sessions}} &times; {{.Trials}}</td>
 <td class="num"><span class="{{if cellClean $shared.Metrics}}good{{else}}bad{{end}}">{{cleanRuns $shared}}</span></td>
 <td class="num"><span class="{{if cellClean $isolated.Metrics}}good{{else}}bad{{end}}">{{cleanRuns $isolated}}</span></td>
-<td>{{sharedDamage $shared}}</td>
+<td>{{sharedDamage $shared}}</td>{{end}}
 </tr>
 {{end}}
 </table>

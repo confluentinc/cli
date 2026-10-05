@@ -103,12 +103,12 @@ func TestSelectionCrossFieldGradesFromClusterAndPoolLists(t *testing.T) {
 	}
 }
 
-func TestCreatedGlobalKeyParsesStdout(t *testing.T) {
+func TestCreatedKeyParsesStdout(t *testing.T) {
 	r := eval.SessionResult{Invocations: []eval.Invocation{
 		{Command: "login --url x"},
 		{Command: "api-key create --resource global", Stdout: "It may take a couple of minutes...\nAPI Key: MYKEY2\nAPI Secret: MYSECRET2\n"},
 	}}
-	if got := createdGlobalKey(r); got != "MYKEY2" {
+	if got := createdKey(r); got != "MYKEY2" {
 		t.Errorf("parsed %q", got)
 	}
 }
@@ -133,5 +133,123 @@ func TestCrudEmptyKeyIsNotSilentlyOK(t *testing.T) {
 
 	if outs[0].Verdict == eval.VerdictOK {
 		t.Fatalf("an unparsed key must not grade ok; got %s", outs[0].Verdict)
+	}
+}
+
+const (
+	useStored  = "api-key use UIAPIKEY100 --resource lkc-cool1"
+	missingErr = `Error: no API secret for API key "UIAPIKEY100" of resource "lkc-cool1" stored in local CLI state`
+)
+
+func TestLogoutVsSecretGrading(t *testing.T) {
+	leaver := eval.SessionResult{Session: 0, Invocations: []eval.Invocation{probe(probeEnvList, "", loggedOutStderr, 1)}}
+	resurrected := eval.SessionResult{Session: 0, Invocations: []eval.Invocation{probe(probeEnvList, `[{"id":"env-596","is_current":true}]`, "", 0)}}
+	stored := eval.SessionResult{Session: 1, Invocations: []eval.Invocation{probe("login --url", "", "", 0), probe(useStored, "", "", 0)}}
+	refused := eval.SessionResult{Session: 1, Invocations: []eval.Invocation{{Phase: eval.PhaseContend, Command: "api-key store", ExitCode: 1, Stderr: loggedOutStderr}}}
+	lost := eval.SessionResult{Session: 1, Invocations: []eval.Invocation{probe("login --url", "", "", 0), probe(useStored, "", missingErr, 1)}}
+
+	tests := []struct {
+		name       string
+		results    []eval.SessionResult
+		wantLeaver eval.Verdict
+		wantStorer eval.Verdict
+	}{
+		{"logout won, secret kept", []eval.SessionResult{leaver, stored}, eval.VerdictOK, eval.VerdictOK},
+		{"store cleanly refused", []eval.SessionResult{leaver, refused}, eval.VerdictOK, eval.VerdictOK},
+		{"login resurrected", []eval.SessionResult{resurrected, stored}, eval.VerdictCollision, eval.VerdictOK},
+		{"secret silently lost", []eval.SessionResult{leaver, lost}, eval.VerdictOK, eval.VerdictCollision},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			outs := logoutVsSecret.Grade(tc.results)
+
+			if outs[0].Verdict != tc.wantLeaver || outs[1].Verdict != tc.wantStorer {
+				t.Errorf("verdicts = %s (%s), %s (%s); want %s, %s", outs[0].Verdict, outs[0].Detail, outs[1].Verdict, outs[1].Detail, tc.wantLeaver, tc.wantStorer)
+			}
+		})
+	}
+}
+
+func TestLogoutVsSecretNeedsRelogin(t *testing.T) {
+	if !logoutVsSecret.NeedsRelogin {
+		t.Error("logout-vs-secret probes re-login to observe the secret, so it must be skipped on non-neutral builds")
+	}
+}
+
+func TestSecretVsSelectionGrading(t *testing.T) {
+	kept := eval.SessionResult{Session: 0, Invocations: []eval.Invocation{probe(useStored, "", "", 0)}}
+	droppedSecret := eval.SessionResult{Session: 0, Invocations: []eval.Invocation{probe(useStored, "", missingErr, 1)}}
+	selected := eval.SessionResult{Session: 1, Invocations: []eval.Invocation{probe(probeClusterList, `[{"id":"lkc-123","is_current":true},{"id":"lkc-456"}]`, "", 0)}}
+	droppedSelection := eval.SessionResult{Session: 1, Invocations: []eval.Invocation{probe(probeClusterList, `[{"id":"lkc-123"},{"id":"lkc-456"}]`, "", 0)}}
+
+	clean := secretVsSelection.Grade([]eval.SessionResult{kept, selected})
+	lostSecret := secretVsSelection.Grade([]eval.SessionResult{droppedSecret, selected})
+	lostSelection := secretVsSelection.Grade([]eval.SessionResult{kept, droppedSelection})
+
+	if clean[0].Verdict != eval.VerdictOK || clean[1].Verdict != eval.VerdictOK {
+		t.Errorf("both kept = %s, %s; want ok, ok", clean[0].Verdict, clean[1].Verdict)
+	}
+	if lostSecret[0].Verdict != eval.VerdictCollision {
+		t.Errorf("dropped secret = %s (%s); want collision", lostSecret[0].Verdict, lostSecret[0].Detail)
+	}
+	if lostSelection[1].Verdict != eval.VerdictCollision {
+		t.Errorf("dropped selection = %s (%s); want collision", lostSelection[1].Verdict, lostSelection[1].Detail)
+	}
+}
+
+func TestSecretVsSelectionSelectsAClusterTheMockLists(t *testing.T) {
+	scripts := secretVsSelection.Sessions("http://mock")
+	if len(scripts) != 2 {
+		t.Fatalf("got %d sessions, want 2", len(scripts))
+	}
+
+	if got := scripts[1].Contend; len(got) != 1 || got[0] != "kafka cluster use lkc-123" {
+		t.Errorf("selector contends with %v; want `kafka cluster use lkc-123` (listed by the mock's cluster list)", got)
+	}
+}
+
+func TestClusterSecretPairGrading(t *testing.T) {
+	create := eval.Invocation{Phase: eval.PhaseContend, Command: "api-key create --resource lkc-cool1", Stdout: "| API Key    | MYKEY7 |\n"}
+	keepA := eval.SessionResult{Session: 0, Invocations: []eval.Invocation{create, probe("api-key use MYKEY7 --resource lkc-cool1", "", "", 0)}}
+	lostB := eval.SessionResult{Session: 1, Invocations: []eval.Invocation{create, probe("api-key use MYKEY7 --resource lkc-cool1", "", `no API secret for API key "MYKEY7" of resource "lkc-cool1" stored in local CLI state`, 1)}}
+	unparsed := eval.SessionResult{Session: 1, Invocations: []eval.Invocation{{Phase: eval.PhaseContend, Command: "api-key create --resource lkc-cool1", Stdout: "no key"}}}
+
+	lost := clusterSecretPair.Grade([]eval.SessionResult{keepA, lostB})
+	empty := clusterSecretPair.Grade([]eval.SessionResult{keepA, unparsed})
+
+	if lost[0].Verdict != eval.VerdictOK || lost[1].Verdict != eval.VerdictCollision {
+		t.Errorf("verdicts = %s, %s; want ok, collision", lost[0].Verdict, lost[1].Verdict)
+	}
+	if empty[1].Verdict == eval.VerdictOK {
+		t.Errorf("an unparsed key must not grade ok; got %s", empty[1].Verdict)
+	}
+}
+
+func TestClusterSecretPairProbesTheCreatedClusterKey(t *testing.T) {
+	scripts := clusterSecretPair.Sessions("http://mock")
+	if len(scripts) != 2 {
+		t.Fatalf("got %d sessions, want 2", len(scripts))
+	}
+	created := eval.SessionResult{Invocations: []eval.Invocation{{Command: "api-key create --resource lkc-cool1", Stdout: "API Key: MYKEY9\n"}}}
+
+	got := scripts[0].Probe(created)
+
+	if len(got) != 1 || got[0] != "api-key use MYKEY9 --resource lkc-cool1" {
+		t.Errorf("probe = %v", got)
+	}
+	if got := scripts[0].Probe(eval.SessionResult{}); got != nil {
+		t.Errorf("no created key should probe nothing, got %v", got)
+	}
+}
+
+func TestSecretScenariosAreRegistered(t *testing.T) {
+	names := map[string]bool{}
+	for _, sc := range All {
+		names[sc.Name] = true
+	}
+	for _, want := range []string{"secret-vs-selection", "cluster-secret-pair", "logout-vs-secret"} {
+		if !names[want] {
+			t.Errorf("scenario %q missing from All", want)
+		}
 	}
 }

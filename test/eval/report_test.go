@@ -418,6 +418,26 @@ func TestMatrixMarksAScenarioMissingFromABuild(t *testing.T) {
 	}
 }
 
+func TestMatrixShowsASkippedScenarioAsNotMeasuredWithItsReason(t *testing.T) {
+	skipped := ScenarioReport{Name: "a", Tip: "fixed", Skipped: "re-login is not neutral on this build: lost"}
+	r := Report{Builds: []BuildReport{
+		{Label: "main", Scenarios: []ScenarioReport{skipped}},
+		{Label: "tip", Scenarios: []ScenarioReport{matrixScenario("a", "fixed", matrixCleanShared, matrixCleanIso)}},
+	}}
+
+	cells := r.Matrix()[0].Cells
+
+	if cells[0].Text != "n/m" || cells[0].Class != "na" || cells[0].Badge != "" || cells[0].IsolatedAnomaly {
+		t.Errorf("skipped cell = %+v, want n/m, class na, no badge, no anomaly", cells[0])
+	}
+	if cells[0].Title != skipped.Skipped {
+		t.Errorf("skipped cell title = %q, want the skip reason", cells[0].Title)
+	}
+	if cells[1].Text == "n/m" {
+		t.Errorf("a build that ran the scenario must not read n/m: %+v", cells[1])
+	}
+}
+
 func TestMatrixKeepsScenarioAndBuildOrderAndClasses(t *testing.T) {
 	r := Report{Builds: []BuildReport{
 		{Label: "main", Scenarios: []ScenarioReport{
@@ -473,5 +493,27 @@ func TestWriteHTMLReportRendersMatrixInsideAScrollContainer(t *testing.T) {
 	}
 	if !strings.Contains(string(data), `<div class="scroll"><table class="matrix">`) {
 		t.Error("matrix table is not wrapped in a scroll container")
+	}
+}
+
+func TestWriteHTMLReportRendersASkippedScenarioWithItsReason(t *testing.T) {
+	dir := t.TempDir()
+	r := Report{Builds: []BuildReport{{Label: "main", Scenarios: []ScenarioReport{
+		{Name: "a", Description: "d", Sessions: 2, Tip: "fixed", Skipped: "re-login is not neutral on this build: lost"},
+	}}}}
+
+	err := r.WriteHTMLReport(dir)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"index.html", pageName("main", "a")} {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), "re-login is not neutral on this build: lost") {
+			t.Errorf("%s does not show the skip reason", name)
+		}
 	}
 }

@@ -27,9 +27,15 @@ type ScenarioReport struct {
 	Trials      int          `json:"trials"`
 	Tip         string       `json:"tip"`
 	Cells       []CellReport `json:"cells"`
+	// Skipped is why the scenario was not run on this build; empty means it ran.
+	Skipped string `json:"skipped,omitempty"`
 }
 
-type BuildHealth struct{}
+// BuildHealth records calibration results that decide which scenarios are meaningful on a build.
+type BuildHealth struct {
+	ReloginNeutral bool   `json:"relogin_neutral"`
+	ReloginDetail  string `json:"relogin_detail"`
+}
 
 type BuildReport struct {
 	Label     string           `json:"label"`
@@ -286,6 +292,10 @@ func (r Report) Matrix() []MatrixRow {
 			sc, ok := findScenario(b, first.Name)
 			if !ok {
 				row.Cells = append(row.Cells, MatrixCell{Text: "n/m", Class: "na", Title: "not run on this build"})
+				continue
+			}
+			if sc.Skipped != "" {
+				row.Cells = append(row.Cells, MatrixCell{Text: "n/m", Class: "na", Title: sc.Skipped})
 				continue
 			}
 			row.Cells = append(row.Cells, matrixCell(b.Label, sc, bi == tip))

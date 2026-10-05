@@ -161,4 +161,7 @@ type Scenario struct {
 	Grade       func(results []SessionResult) []SessionOutcome
 	// Tip is what the shared cell should show on the stack tip; the zero value only reports.
 	Tip TipExpectation
+	// NeedsRelogin marks scenarios whose probes re-login to observe secrets; they are skipped on
+	// builds whose re-login calibration fails.
+	NeedsRelogin bool
 }

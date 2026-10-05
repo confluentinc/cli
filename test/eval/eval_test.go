@@ -80,9 +80,17 @@ func TestEval(t *testing.T) {
 	baseline, tip := eval.EndpointRoles(len(builds))
 	report := eval.Report{GeneratedAt: time.Now().UTC().Format(time.RFC3339)}
 	for bi, b := range builds {
-		br := eval.BuildReport{Label: b.Label, Ref: b.Ref, SHA: b.SHA}
+		neutral, detail := eval.CalibrateRelogin(b.Bin, cloudURL, run, t.TempDir())
+		br := eval.BuildReport{Label: b.Label, Ref: b.Ref, SHA: b.SHA, Health: eval.BuildHealth{ReloginNeutral: neutral, ReloginDetail: detail}}
 		for _, sc := range scenarios.All {
 			scripts := sc.Sessions(cloudURL)
+			if sc.NeedsRelogin && !neutral {
+				br.Scenarios = append(br.Scenarios, eval.ScenarioReport{
+					Name: sc.Name, Description: sc.Description, Sessions: len(scripts), Tip: sc.Tip.String(),
+					Skipped: "re-login is not neutral on this build: " + detail,
+				})
+				continue
+			}
 			var cells []eval.CellReport
 			var sharedM, isolatedM eval.CellMetrics
 			for _, cell := range []struct {
