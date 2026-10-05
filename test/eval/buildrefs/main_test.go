@@ -32,7 +32,10 @@ func TestParseTargetsRejectsBadInput(t *testing.T) {
 func TestBuildsEnv(t *testing.T) {
 	got := buildsEnv("/repo", []target{{label: "main"}, {label: "split-3"}})
 
-	want := "main=/repo/test/bin/eval/main/confluent,split-3=/repo/test/bin/eval/split-3/confluent"
+	bin := func(label string) string {
+		return filepath.Join("/repo", "test", "bin", "eval", label, "confluent")
+	}
+	want := "main=" + bin("main") + ",split-3=" + bin("split-3")
 	if got != want {
 		t.Errorf("buildsEnv = %q, want %q", got, want)
 	}
@@ -57,7 +60,9 @@ func TestClearManifest(t *testing.T) {
 }
 
 func TestCopyExecutableSetsMode(t *testing.T) {
-	requireTools(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("windows has no unix mode bits")
+	}
 	dir := t.TempDir()
 	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
 	writeFile(t, src, "bin")
@@ -97,7 +102,7 @@ func TestExtractReturnsWhenTarExitsEarly(t *testing.T) {
 
 	select {
 	case err := <-done:
-		if err == nil || !strings.Contains(err.Error(), "tar") {
+		if err == nil || !strings.HasPrefix(err.Error(), "tar:") {
 			t.Errorf("extract = %v, want a tar error", err)
 		}
 	case <-time.After(10 * time.Second):
@@ -132,6 +137,7 @@ func requireTools(t *testing.T, tools ...string) {
 // newRepo creates a git repo with one commit holding big.bin of the given size.
 func newRepo(t *testing.T, size int) string {
 	t.Helper()
+	unsetGitRepoEnv(t)
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "big.bin"), strings.Repeat("x", size))
 	for _, args := range [][]string{
@@ -151,4 +157,14 @@ func newRepo(t *testing.T, size int) string {
 		}
 	}
 	return root
+}
+
+// unsetGitRepoEnv drops the variables a git hook sets, which would point git (including the code
+// under test) at the caller's repo; t.Setenv registers the restore.
+func unsetGitRepoEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"} {
+		t.Setenv(k, "")
+		os.Unsetenv(k)
+	}
 }
