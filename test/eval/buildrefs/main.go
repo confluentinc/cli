@@ -10,8 +10,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
+
+const manifestName = "manifest.json"
+
+// validLabel keeps labels safe as a directory name and as an `EVAL_BUILDS` key (no separators or
+// commas).
+var validLabel = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 type target struct {
 	label string
@@ -39,9 +46,13 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	// a failed run must not leave a manifest describing binaries from an earlier run
+	if err := clearManifest(root); err != nil {
+		return err
+	}
 	manifest := map[string]manifestEntry{}
 	for _, t := range targets {
-		sha, err := gitOutput(root, "rev-parse", "--short", t.ref)
+		sha, err := gitOutput(root, "rev-parse", "--verify", "--short", t.ref+"^{commit}")
 		if err != nil {
 			return fmt.Errorf("%s: %w", t.label, err)
 		}
@@ -54,10 +65,21 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(root, "test", "bin", "eval", "manifest.json"), data, 0o644); err != nil {
+	if err := os.WriteFile(manifestPath(root), data, 0o644); err != nil {
 		return err
 	}
 	fmt.Printf("EVAL_BUILDS=%q\n", buildsEnv(root, targets))
+	return nil
+}
+
+func manifestPath(root string) string {
+	return filepath.Join(root, "test", "bin", "eval", manifestName)
+}
+
+func clearManifest(root string) error {
+	if err := os.Remove(manifestPath(root)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	return nil
 }
 
@@ -71,6 +93,10 @@ func parseTargets(args []string) ([]target, error) {
 		label, ref, ok := strings.Cut(a, "=")
 		if !ok || label == "" || ref == "" {
 			return nil, fmt.Errorf("argument %q: want label=ref", a)
+		}
+		if !validLabel.MatchString(label) || label == "." || label == ".." || label == manifestName {
+			return nil, fmt.Errorf("argument %q: label must match %s and not be %q, %q or %q",
+				a, validLabel, ".", "..", manifestName)
 		}
 		if seen[label] {
 			return nil, fmt.Errorf("duplicate label %q", label)
@@ -120,10 +146,14 @@ func buildOne(root string, t target, sha string) error {
 
 // extractRef unpacks the tree at ref into dir by piping `git archive` into `tar`.
 func extractRef(root, ref, dir string) error {
+	return extract(root, ref, exec.Command("tar", "-x", "-C", dir))
+}
+
+// extract pipes `git archive ref` into untar's stdin.
+func extract(root, ref string, untar *exec.Cmd) error {
 	archive := exec.Command("git", "archive", "--format=tar", ref)
 	archive.Dir = root
 	archive.Stderr = os.Stderr
-	untar := exec.Command("tar", "-x", "-C", dir)
 	untar.Stderr = os.Stderr
 
 	pipe, err := archive.StdoutPipe()
@@ -134,8 +164,10 @@ func extractRef(root, ref, dir string) error {
 	if err := archive.Start(); err != nil {
 		return fmt.Errorf("git archive %s: %w", ref, err)
 	}
-	// wait on the reader first: Wait on the archive side closes the pipe under a slow tar
 	untarErr := untar.Run()
+	// if tar quit early, git is blocked writing into a full pipe; closing our read end gives it
+	// SIGPIPE so Wait returns instead of hanging
+	_ = pipe.Close()
 	archiveErr := archive.Wait()
 	if untarErr != nil {
 		return fmt.Errorf("tar: %w", untarErr)
@@ -154,6 +186,11 @@ func copyExecutable(src, dst string) error {
 	defer in.Close()
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
 	if err != nil {
+		return err
+	}
+	// OpenFile's mode only applies on create; fix up a pre-existing dst and the umask
+	if err := out.Chmod(0o755); err != nil {
+		out.Close()
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {

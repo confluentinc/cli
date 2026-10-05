@@ -1,6 +1,13 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestParseTargets(t *testing.T) {
 	ts, err := parseTargets([]string{"main=main", "1621=djs/config-write-safety"})
@@ -11,7 +18,8 @@ func TestParseTargets(t *testing.T) {
 }
 
 func TestParseTargetsRejectsBadInput(t *testing.T) {
-	for _, bad := range [][]string{nil, {"main"}, {"=main"}, {"main="}, {"a=x", "a=y"}} {
+	for _, bad := range [][]string{nil, {"main"}, {"=main"}, {"main="}, {"a=x", "a=y"},
+		{"a/b=x"}, {"..=x"}, {".=x"}, {"a,b=x"}, {"a b=x"}, {"manifest.json=x"}} {
 		_, err := parseTargets(bad)
 
 		if err == nil {
@@ -27,4 +35,97 @@ func TestBuildsEnv(t *testing.T) {
 	if got != want {
 		t.Errorf("buildsEnv = %q, want %q", got, want)
 	}
+}
+
+func TestClearManifest(t *testing.T) {
+	root := t.TempDir()
+	path := manifestPath(root)
+	writeFile(t, path, "{}")
+
+	err := clearManifest(root)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("manifest still present: %v", err)
+	}
+	if err := clearManifest(root); err != nil {
+		t.Errorf("clearManifest on a missing manifest = %v, want nil", err)
+	}
+}
+
+func TestCopyExecutableSetsMode(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	writeFile(t, src, "bin")
+	writeFile(t, dst, "stale")
+	if err := os.Chmod(dst, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	err := copyExecutable(src, dst)
+
+	info, statErr := os.Stat(dst)
+	if err != nil || statErr != nil || info.Mode().Perm() != 0o755 {
+		t.Errorf("copyExecutable = %v, stat = %v, %v; want mode 0755", err, info, statErr)
+	}
+}
+
+func TestExtractRef(t *testing.T) {
+	root := newRepo(t, 1)
+	dir := t.TempDir()
+
+	err := extractRef(root, "HEAD", dir)
+
+	got, readErr := os.ReadFile(filepath.Join(dir, "big.bin"))
+	if err != nil || readErr != nil || len(got) != 1 {
+		t.Errorf("extractRef = %v, read = %v, len %d", err, readErr, len(got))
+	}
+}
+
+func TestExtractReturnsWhenTarExitsEarly(t *testing.T) {
+	root := newRepo(t, 20<<20)
+	done := make(chan error, 1)
+
+	go func() { done <- extract(root, "HEAD", exec.Command("sh", "-c", "exit 1")) }()
+
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "tar") {
+			t.Errorf("extract = %v, want a tar error", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("extract hung after tar exited early")
+	}
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// newRepo creates a git repo with one commit holding big.bin of the given size.
+func newRepo(t *testing.T, size int) string {
+	t.Helper()
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "big.bin"), strings.Repeat("x", size))
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"add", "."},
+		{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
+			"commit", "-q", "-m", "init"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	return root
 }
