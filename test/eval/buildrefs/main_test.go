@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -56,6 +57,7 @@ func TestClearManifest(t *testing.T) {
 }
 
 func TestCopyExecutableSetsMode(t *testing.T) {
+	requireTools(t)
 	dir := t.TempDir()
 	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
 	writeFile(t, src, "bin")
@@ -73,6 +75,7 @@ func TestCopyExecutableSetsMode(t *testing.T) {
 }
 
 func TestExtractRef(t *testing.T) {
+	requireTools(t, "git", "tar")
 	root := newRepo(t, 1)
 	dir := t.TempDir()
 
@@ -85,7 +88,9 @@ func TestExtractRef(t *testing.T) {
 }
 
 func TestExtractReturnsWhenTarExitsEarly(t *testing.T) {
-	root := newRepo(t, 20<<20)
+	requireTools(t, "git", "sh")
+	// 2MB comfortably overfills the 16-64KB pipe buffer on macOS and Linux
+	root := newRepo(t, 2<<20)
 	done := make(chan error, 1)
 
 	go func() { done <- extract(root, "HEAD", exec.Command("sh", "-c", "exit 1")) }()
@@ -95,7 +100,7 @@ func TestExtractReturnsWhenTarExitsEarly(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "tar") {
 			t.Errorf("extract = %v, want a tar error", err)
 		}
-	case <-time.After(20 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("extract hung after tar exited early")
 	}
 }
@@ -110,6 +115,20 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
+// requireTools skips the test where buildrefs' external tools are unavailable (it is a mac/linux
+// dev tool, but its package is tested on every CI platform).
+func requireTools(t *testing.T, tools ...string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("buildrefs shells out to unix tools")
+	}
+	for _, tool := range tools {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s not found on PATH", tool)
+		}
+	}
+}
+
 // newRepo creates a git repo with one commit holding big.bin of the given size.
 func newRepo(t *testing.T, size int) string {
 	t.Helper()
@@ -118,11 +137,15 @@ func newRepo(t *testing.T, size int) string {
 	for _, args := range [][]string{
 		{"init", "-q"},
 		{"add", "."},
-		{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
-			"commit", "-q", "-m", "init"},
+		{"commit", "-q", "-m", "init"},
 	} {
-		cmd := exec.Command("git", args...)
+		// explicit identity and no signing, so neither CI nor a global git config matters
+		cmd := exec.Command("git", append([]string{
+			"-c", "user.name=eval", "-c", "user.email=eval@example.com",
+			"-c", "commit.gpgSign=false",
+		}, args...)...)
 		cmd.Dir = root
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
