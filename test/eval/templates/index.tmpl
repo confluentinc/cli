@@ -23,7 +23,7 @@
 </dl>
 </details>
 
-<div class="meta">macOS/Linux only; Windows (DPAPI) not measured; <code>isTest</code> builds (cache writers disabled); {{len .Builds}} build(s), shared pass^k shown as clean runs / trials.</div>
+<div class="meta">macOS/Linux only; Windows (DPAPI) not measured; <code>isTest</code> builds; {{len .Builds}} build(s), shared pass^k shown as clean runs / trials.</div>
 {{$r := .}}{{$rows := .Matrix}}{{if $rows}}
 <div class="legend meta">
 <span class="good">clean</span><span class="bad">damaged</span>
@@ -79,7 +79,7 @@
 <tr class="{{if or (auditBad .) (ne .ExitCode 0)}}dirty{{else}}clean{{end}}"><td><code>{{.Command}}</code></td><td>{{auditKind .}}</td><td{{if or (auditBad .) (ne .ExitCode 0)}} class="bad"{{end}}>{{auditWrote .}}</td></tr>
 {{end}}
 </table>
-<div class="meta"><code>isTest</code> builds disable the update-check and feature-flag cache writers, so this table cannot show those writers.</div>
+<div class="meta">Some <code>isTest</code> builds skip the update-check and feature-flag cache writes, so on those builds this table cannot show those writers.</div>
 {{end}}
 {{if .Health.StaleCache.Outcome}}<div class="meta">stale cluster cache: <b>{{.Health.StaleCache.Outcome}}</b>{{if .Health.StaleCache.Control}} (control: {{.Health.StaleCache.Control}}){{end}}{{if .Health.StaleCache.Detail}} ({{.Health.StaleCache.Detail}}){{end}}</div>{{end}}
 </details>

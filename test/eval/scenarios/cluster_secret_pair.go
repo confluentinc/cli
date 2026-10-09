@@ -11,7 +11,7 @@ func useCreatedClusterKey(r eval.SessionResult) []string { return keyProbeOn(r, 
 var clusterSecretPair = eval.Scenario{
 	Name:        "cluster-secret-pair",
 	Description: "two sessions each `api-key create` for the same cached cluster; both secrets land in one cluster's key map, so a lockless whole-file save drops one.",
-	Tip:         eval.TipUnmeasured,
+	Tip:         eval.TipFixed,
 	Sessions: func(cloudURL string) []eval.SessionScript {
 		setup := []string{loginStep(cloudURL), "kafka cluster use " + eval.StoredCluster}
 		create := []string{"api-key create" + clusterKeySuffix}

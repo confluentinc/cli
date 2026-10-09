@@ -16,7 +16,7 @@ Concurrent scenarios (two or three sessions released together):
 - **auth-race** (tip: still broken) - one session keeps working while another `logout`s on the shared context.
 - **mixed-workload** (tip: still broken) - three sessions doing unrelated real work (select an env; create an api-key; use a cluster then log out) on one shared context.
 - **secret-vs-selection** (tip: fixed) - one session `api-key store`s a cluster secret while another runs `kafka cluster use`.
-- **cluster-secret-pair** (tip: unmeasured) - two sessions each `api-key create` for the same cached cluster, so both secrets land in one cluster's key map.
+- **cluster-secret-pair** (tip: fixed) - two sessions each `api-key create` for the same cached cluster, so both secrets land in one cluster's key map.
 - **logout-vs-secret** (tip: fixed) - one session `logout`s while another runs `api-key store`; a clean "must log in" refusal is acceptable, a dropped or resurrected state is not. Needs re-login calibration (see below).
 
 Single-session state checks (`TestStateChecks`, not concurrent) audit one build at a time:
@@ -162,7 +162,6 @@ traced back to the exact invocation that caused it (abridged):
       "sha": "a1b2c3d",
       "health": {
         "relogin_neutral": true,
-        "relogin_detail": "",
         "audit": [],
         "stale_cache": {}
       },
@@ -238,8 +237,9 @@ Each "session" within a trial represents one concurrent agent's home directory. 
 - **mixed-workload under logout:** the key session's `api-key use` probe reads "logged out" under
   shared-mode logout, so it can't separate a dropped key from the logout. The scenario is
   `still broken` by design.
-- **`isTest` builds:** they disable the update-check and feature-flag cache writers, so the write
-  audit can't see those.
+- **`isTest` builds:** some builds skip the update-check and feature-flag cache writes in `isTest`
+  mode, so on those builds the write audit can't see those writers. Builds that do write them show
+  the cache files in the Build health table.
 - **State directory:** builds stacked on the channel-state-dir layer write under a channel-suffixed state directory
   (for example `.confluent-dev/`) instead of `.confluent/`. The harness never hardcodes either one (it copies and snapshots whole
   homes and grades through the CLI).
