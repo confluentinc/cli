@@ -80,7 +80,10 @@ func TestEval(t *testing.T) {
 	baseline, tip := eval.EndpointRoles(len(builds))
 	report := eval.Report{GeneratedAt: time.Now().UTC().Format(time.RFC3339)}
 	for bi, b := range builds {
-		neutral, detail := eval.CalibrateRelogin(b.Bin, cloudURL, run, t.TempDir())
+		neutral, detail, err := eval.CalibrateRelogin(b.Bin, cloudURL, run, t.TempDir())
+		if err != nil {
+			t.Fatalf("build %q: re-login calibration: %v", b.Label, err)
+		}
 		br := eval.BuildReport{Label: b.Label, Ref: b.Ref, SHA: b.SHA, Health: eval.BuildHealth{ReloginNeutral: neutral, ReloginDetail: detail}}
 		for _, sc := range scenarios.All {
 			scripts := sc.Sessions(cloudURL)

@@ -516,4 +516,24 @@ func TestWriteHTMLReportRendersASkippedScenarioWithItsReason(t *testing.T) {
 			t.Errorf("%s does not show the skip reason", name)
 		}
 	}
+	index, _ := os.ReadFile(filepath.Join(dir, "index.html"))
+	if strings.Contains(string(index), "2 &times; 0") {
+		t.Error("index shows a trials count for a scenario that never ran")
+	}
+	page, _ := os.ReadFile(filepath.Join(dir, pageName("main", "a")))
+	if strings.Contains(string(page), "Collision Rate") {
+		t.Error("scenario page shows an empty cells table for a skipped scenario")
+	}
+}
+
+func TestSummaryShowsWhySkippedScenarioWasSkipped(t *testing.T) {
+	r := Report{Builds: []BuildReport{{Label: "main", Scenarios: []ScenarioReport{
+		{Name: "a", Skipped: "re-login is not neutral on this build: lost"},
+	}}}}
+
+	got := r.Summary()
+
+	if !strings.Contains(got, "skipped: re-login is not neutral on this build: lost") {
+		t.Errorf("summary = %q, want the skip reason", got)
+	}
 }

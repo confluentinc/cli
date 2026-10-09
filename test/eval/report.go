@@ -130,6 +130,10 @@ func (r Report) Summary() string {
 		fmt.Fprintf(&b, "build %s (%s)\n", br.Label, br.SHA)
 		for _, sc := range br.Scenarios {
 			fmt.Fprintf(&b, "scenario: %s\n", sc.Name)
+			if sc.Skipped != "" {
+				fmt.Fprintf(&b, "  skipped: %s\n", sc.Skipped)
+				continue
+			}
 			for _, c := range sc.Cells {
 				fmt.Fprintf(&b, "  %-9s trials=%d collision_rate=%.3f corruption_rate=%.3f error_rate=%.3f pass^k=%.3f\n",
 					c.Name, c.Metrics.Trials, c.Metrics.CollisionRate, c.Metrics.CorruptionRate, c.Metrics.ErrorRate, c.Metrics.PassCaretK)

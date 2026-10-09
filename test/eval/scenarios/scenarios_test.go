@@ -147,6 +147,7 @@ func TestLogoutVsSecretGrading(t *testing.T) {
 	stored := eval.SessionResult{Session: 1, Invocations: []eval.Invocation{probe("login --url", "", "", 0), probe(useStored, "", "", 0)}}
 	refused := eval.SessionResult{Session: 1, Invocations: []eval.Invocation{{Phase: eval.PhaseContend, Command: "api-key store", ExitCode: 1, Stderr: loggedOutStderr}}}
 	lost := eval.SessionResult{Session: 1, Invocations: []eval.Invocation{probe("login --url", "", "", 0), probe(useStored, "", missingErr, 1)}}
+	storeBroke := eval.SessionResult{Session: 1, Invocations: []eval.Invocation{{Phase: eval.PhaseContend, Command: "api-key store", ExitCode: 1, Stderr: "Error: mock unavailable"}}}
 
 	tests := []struct {
 		name       string
@@ -158,6 +159,7 @@ func TestLogoutVsSecretGrading(t *testing.T) {
 		{"store cleanly refused", []eval.SessionResult{leaver, refused}, eval.VerdictOK, eval.VerdictOK},
 		{"login resurrected", []eval.SessionResult{resurrected, stored}, eval.VerdictCollision, eval.VerdictOK},
 		{"secret silently lost", []eval.SessionResult{leaver, lost}, eval.VerdictOK, eval.VerdictCollision},
+		{"store failed for another reason", []eval.SessionResult{leaver, storeBroke}, eval.VerdictOK, eval.VerdictError},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
