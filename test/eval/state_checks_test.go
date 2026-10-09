@@ -27,7 +27,7 @@ var auditCommands = []struct {
 	{"api-key list", false},
 	{"flink compute-pool list", false},
 	{"iam user list", false},
-	{"api-key use UIAPIKEY100 --resource lkc-cool1", false},
+	{eval.UseStoredKeyCmd, false},
 	{"environment use env-596", true},
 	{"kafka cluster use lkc-123", true},
 }
@@ -70,7 +70,7 @@ func TestStateChecks(t *testing.T) {
 func auditOne(t *testing.T, b eval.Build, cloudURL string, run eval.CommandFunc, cmd string, expected bool) eval.AuditRow {
 	t.Helper()
 	home := t.TempDir()
-	env := sessionEnvForTest(home)
+	env := eval.SessionEnv(home)
 	if inv := run(b.Bin, env, "login --url "+cloudURL); inv.Failed() {
 		t.Fatalf("build %q: login: %s", b.Label, inv.Stderr)
 	}
@@ -108,8 +108,8 @@ func staleCacheCheck(t *testing.T, b eval.Build, cloudURL string, run eval.Comma
 func storedSecretProbe(t *testing.T, b eval.Build, cloudURL string, run eval.CommandFunc, age bool) eval.StaleCacheResult {
 	t.Helper()
 	home := t.TempDir()
-	env := sessionEnvForTest(home)
-	setup := []string{"login --url " + cloudURL, "kafka cluster use lkc-cool1", "api-key store UIAPIKEY100 UIAPISECRET100 --resource lkc-cool1"}
+	env := eval.SessionEnv(home)
+	setup := []string{"login --url " + cloudURL, "kafka cluster use " + eval.StoredCluster, eval.StoreStoredKeyCmd}
 	for _, step := range setup {
 		if inv := run(b.Bin, env, step); inv.Failed() {
 			return eval.StaleCacheResult{Outcome: "error", Detail: fmt.Sprintf("%q: %s %s", step, inv.Err, inv.Stderr)}
@@ -129,7 +129,7 @@ func storedSecretProbe(t *testing.T, b eval.Build, cloudURL string, run eval.Com
 		return eval.StaleCacheResult{Outcome: "error", Detail: err.Error()}
 	}
 
-	inv := run(b.Bin, sessionEnvForTest(copyDir), "api-key use UIAPIKEY100 --resource lkc-cool1")
+	inv := run(b.Bin, eval.SessionEnv(copyDir), eval.UseStoredKeyCmd)
 
 	switch eval.Classify(inv) {
 	case eval.SignalOK:

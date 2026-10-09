@@ -153,6 +153,16 @@ func TestGradeTrialAllPassedOnlyWhenEverySessionOK(t *testing.T) {
 	}
 }
 
+func TestGradeTrialWithNoSessionsIsNotAllPassed(t *testing.T) {
+	grade := func([]SessionResult) []SessionOutcome { return nil }
+
+	trial := GradeTrial(0, nil, grade)
+
+	if trial.AllPassed {
+		t.Error("a trial that graded no sessions measured nothing and must not read as clean")
+	}
+}
+
 func TestAggregateComputesRatesIncludingErrorRate(t *testing.T) {
 	trials := []TrialResult{
 		{

@@ -345,11 +345,7 @@ func sharedDamage(c CellReport) string {
 	return strings.Join(parts, ", ")
 }
 
-// cellByName finds a cell by name, returning the zero value (no panic) if absent. On the index page
-// that renders as a "0 / 0" dirty row (cleanRuns -> "0 / 0"; cellClean -> false, since PassCaretK
-// 0 != 1.0) rather than a blank one - a known limitation of the current shared/isolated-only index.
-// Generalizing the index to render cells by iteration is deferred until the build dimension can
-// introduce cells beyond shared/isolated.
+// cellByName finds a cell by name; an absent one is the zero value, which renders as a "0 / 0" row.
 func cellByName(cells []CellReport, name string) CellReport {
 	c, _ := findCell(cells, name)
 	return c
@@ -389,7 +385,7 @@ func (r Report) Matrix() []MatrixRow {
 		return nil
 	}
 	_, tip := EndpointRoles(len(r.Builds))
-	var rows []MatrixRow
+	rows := make([]MatrixRow, 0, len(r.Builds[0].Scenarios))
 	for _, first := range r.Builds[0].Scenarios {
 		row := MatrixRow{Scenario: first.Name, Tip: first.Tip}
 		for bi, b := range r.Builds {

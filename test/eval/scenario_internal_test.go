@@ -208,7 +208,7 @@ func envValue(env []string, key string) string {
 }
 
 func phases(r SessionResult) []Phase {
-	var out []Phase
+	out := make([]Phase, 0, len(r.Invocations))
 	for _, inv := range r.Invocations {
 		out = append(out, inv.Phase)
 	}

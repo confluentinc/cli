@@ -42,7 +42,6 @@ type SessionResult struct {
 	HomeDir     string
 	Label       string       // descriptive role, carried from the script's SessionScript.Label
 	Invocations []Invocation // in run order
-	ProbeHome   string       // the copy dir probes ran in; removed after the run, kept for the report
 }
 
 // SessionScript is one concurrent session's ordered workload. Setup steps establish the session's
@@ -72,7 +71,7 @@ func RunScenario(bin string, p Provisioner, scripts []SessionScript, run Command
 	for i, sc := range scripts {
 		home := p.HomeDir(i)
 		results[i] = SessionResult{Session: i, HomeDir: home, Label: sc.Label}
-		env := sessionEnv(home)
+		env := SessionEnv(home)
 		if !runSteps(bin, env, PhaseSetup, sc.Setup, run, &results[i], true) {
 			continue
 		}
@@ -109,8 +108,7 @@ func runProbes(bin string, probes []string, run CommandFunc, result *SessionResu
 		result.Invocations = append(result.Invocations, Invocation{Phase: PhaseProbe, Command: "copy home", ExitCode: -1, Err: err.Error()})
 		return
 	}
-	result.ProbeHome = dir
-	runSteps(bin, sessionEnv(dir), PhaseProbe, probes, run, result, false)
+	runSteps(bin, SessionEnv(dir), PhaseProbe, probes, run, result, false)
 }
 
 // runSteps runs steps in order, tagging each with phase; with haltOnFailure it stops at the first
@@ -131,10 +129,10 @@ func runSteps(bin string, env []string, phase Phase, steps []string, run Command
 	return ok
 }
 
-// sessionEnv builds the per-subprocess environment: the base environment with HOME/USERPROFILE
+// SessionEnv builds the per-subprocess environment: the base environment with HOME/USERPROFILE
 // overridden to the session's dir and mock credentials injected. Never mutates the global process
 // env, so concurrent sessions stay isolated.
-func sessionEnv(home string) []string {
+func SessionEnv(home string) []string {
 	base := os.Environ()
 	out := make([]string, 0, len(base)+4)
 	for _, kv := range base {

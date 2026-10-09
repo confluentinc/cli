@@ -4,10 +4,10 @@ package eval_test
 
 import (
 	"encoding/json"
-	"os"
 	"strings"
 	"testing"
 
+	"github.com/confluentinc/cli/v4/test/eval"
 	testserver "github.com/confluentinc/cli/v4/test/test-server"
 )
 
@@ -18,8 +18,8 @@ func TestProbeContract(t *testing.T) {
 	t.Cleanup(backend.Close)
 	run := realRun(t.TempDir())
 	home := t.TempDir()
-	env := sessionEnvForTest(home)
-	step := func(args string) (stdout, stderr string, exit int) {
+	env := eval.SessionEnv(home)
+	step := func(args string) (string, string, int) {
 		inv := run(bin, env, args)
 		return inv.Stdout, inv.Stderr, inv.ExitCode
 	}
@@ -75,10 +75,4 @@ func TestProbeContract(t *testing.T) {
 	if _, e, x := step("api-key use NOTSTOREDGLOBAL"); x == 0 || !strings.Contains(e, "stored in local CLI state") {
 		t.Errorf("unstored global key: exit %d stderr %q", x, e)
 	}
-}
-
-// sessionEnvForTest mirrors the runner's unexported sessionEnv.
-func sessionEnvForTest(home string) []string {
-	return append(os.Environ(), "HOME="+home, "USERPROFILE="+home,
-		"CONFLUENT_CLOUD_EMAIL=fake@user.com", "CONFLUENT_CLOUD_PASSWORD=pass1")
 }

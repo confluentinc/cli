@@ -91,22 +91,27 @@ func createdKey(r eval.SessionResult) string {
 	return ""
 }
 
-// keyProbe probes the session's own created key; with no parsed key there is nothing to probe.
-func keyProbe(r eval.SessionResult) []string {
+// keyProbeOn probes the session's own created key, with suffix (e.g. " --resource lkc-1") appended
+// to the `api-key use`; with no parsed key there is nothing to probe.
+func keyProbeOn(r eval.SessionResult, suffix string) []string {
 	if key := createdKey(r); key != "" {
-		return []string{"api-key use " + key}
+		return []string{"api-key use " + key + suffix}
 	}
 	return nil
 }
 
+func keyProbe(r eval.SessionResult) []string { return keyProbeOn(r, "") }
+
 // gradeKeyStored grades a key-creating session. A key that never parsed from stdout is an error, so
 // a stdout-format change can't mask a dropped key as OK.
-func gradeKeyStored(r eval.SessionResult) eval.SessionOutcome {
+func gradeKeyStoredOn(r eval.SessionResult, suffix string) eval.SessionOutcome {
 	key := createdKey(r)
 	if key == "" {
 		return eval.GradeSession(r, "stored", func(eval.SessionResult) (string, error) {
 			return "", fmt.Errorf("no created api-key parsed from stdout")
 		})
 	}
-	return eval.GradeSession(r, "stored", observeKeyStored("api-key use "+key))
+	return eval.GradeSession(r, "stored", observeKeyStored("api-key use "+key+suffix))
 }
+
+func gradeKeyStored(r eval.SessionResult) eval.SessionOutcome { return gradeKeyStoredOn(r, "") }

@@ -24,8 +24,9 @@ func ParseBuilds(spec string) ([]Build, error) {
 		return nil, errors.New("EVAL_BUILDS is empty")
 	}
 	seen := map[string]bool{}
-	var builds []Build
-	for _, entry := range strings.Split(spec, ",") {
+	entries := strings.Split(spec, ",")
+	builds := make([]Build, 0, len(entries))
+	for _, entry := range entries {
 		label, bin, ok := strings.Cut(strings.TrimSpace(entry), "=")
 		if !ok || label == "" || bin == "" {
 			return nil, fmt.Errorf("EVAL_BUILDS entry %q: want label=/path/to/confluent", entry)

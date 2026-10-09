@@ -12,14 +12,14 @@ var logoutVsSecret = eval.Scenario{
 	Sessions: func(cloudURL string) []eval.SessionScript {
 		return []eval.SessionScript{
 			{Label: "logs out", Setup: []string{loginStep(cloudURL)}, Contend: []string{"logout"}, Probe: probes(probeEnvList)},
-			{Label: "stores a cluster secret", Setup: []string{loginStep(cloudURL)}, Contend: []string{"api-key store " + storedKey + " " + storedSecret + " --resource " + storedCluster}, Probe: probes(loginStep(cloudURL), useStoredKey)},
+			{Label: "stores a cluster secret", Setup: []string{loginStep(cloudURL)}, Contend: []string{eval.StoreStoredKeyCmd}, Probe: probes(loginStep(cloudURL), eval.UseStoredKeyCmd)},
 		}
 	},
 	Grade: func(results []eval.SessionResult) []eval.SessionOutcome {
 		storer := results[1]
 		storeOut := eval.SessionOutcome{Session: storer.Session, Label: storer.Label, Intent: "stored", Observed: "refused: logged out", Verdict: eval.VerdictOK, Invocations: storer.Invocations}
 		if !eval.RefusedForLogout(storer) {
-			storeOut = eval.GradeSession(storer, "stored", observeKeyStored(useStoredKey))
+			storeOut = eval.GradeSession(storer, "stored", observeKeyStored(eval.UseStoredKeyCmd))
 		}
 		return []eval.SessionOutcome{
 			eval.GradeSession(results[0], "logged out", observeCurrent(probeEnvList)),

@@ -114,7 +114,7 @@ func excerpt(s string, n int) string {
 // GradeTrial grades one concurrent trial using the scenario's own per-session grader.
 func GradeTrial(trial int, results []SessionResult, grade func([]SessionResult) []SessionOutcome) TrialResult {
 	sessions := grade(results)
-	allPassed := true
+	allPassed := len(sessions) > 0 // a trial that graded nothing measured nothing
 	for _, s := range sessions {
 		if s.Verdict != VerdictOK {
 			allPassed = false
@@ -193,7 +193,7 @@ func AssertTip(e TipExpectation, shared CellMetrics) []string {
 }
 
 // EndpointRoles returns the baseline and tip build indexes; a single build has no tip.
-func EndpointRoles(n int) (baseline, tip int) {
+func EndpointRoles(n int) (int, int) {
 	if n < 2 {
 		return 0, -1
 	}

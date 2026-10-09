@@ -173,7 +173,7 @@ func preflightLogin(t *testing.T, b eval.Build, cloudURL string, run eval.Comman
 func preflightLoginTB(tb fataler, b eval.Build, cloudURL string, run eval.CommandFunc) {
 	tb.Helper()
 	home := tb.TempDir()
-	inv := run(b.Bin, sessionEnvForTest(home), "login --url "+cloudURL)
+	inv := run(b.Bin, eval.SessionEnv(home), "login --url "+cloudURL)
 	if inv.Failed() {
 		tb.Fatalf("build %q: login against the mock failed; is it a `make build-for-integration-test` binary?\n%s", b.Label, inv.Stderr)
 	}

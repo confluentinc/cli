@@ -47,7 +47,7 @@ func SnapshotHome(home string) (map[string]FileState, error) {
 		}
 		st := FileState{Hash: hex.EncodeToString(sum[:]), ModTime: info.ModTime()}
 		if sys, ok := info.Sys().(*syscall.Stat_t); ok {
-			st.Inode = uint64(sys.Ino)
+			st.Inode = sys.Ino
 		}
 		out[rel] = st
 		return nil
