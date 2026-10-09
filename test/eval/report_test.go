@@ -537,3 +537,49 @@ func TestSummaryShowsWhySkippedScenarioWasSkipped(t *testing.T) {
 		t.Errorf("summary = %q, want the skip reason", got)
 	}
 }
+
+func TestHealthSummaryFlagsSuspectWritersAndFailedCommands(t *testing.T) {
+	r := Report{Builds: []BuildReport{{Label: "main", Health: BuildHealth{Audit: []AuditRow{
+		{Command: "kafka cluster list", Changed: nil},
+		{Command: "api-key use K --resource lkc-1", ExitCode: 1, Changed: []string{".confluent/config.json"}},
+		{Command: "environment use env-1", Expected: true, Changed: []string{".confluent/config.json"}},
+	}}}}}
+
+	got := r.HealthSummary()
+
+	for _, want := range []string{
+		`build main: suspect "api-key use K --resource lkc-1" wrote .confluent/config.json`,
+		`build main: "api-key use K --resource lkc-1" exit 1`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("HealthSummary missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "environment use") || strings.Contains(got, "kafka cluster list") {
+		t.Errorf("HealthSummary reported a clean or expected row:\n%s", got)
+	}
+}
+
+func TestBuildHealthTableMarksFailedCommandsNeverAsBareNone(t *testing.T) {
+	r := Report{Builds: []BuildReport{{Label: "main", Health: BuildHealth{Audit: []AuditRow{
+		{Command: "kafka cluster describe", ExitCode: 1},
+		{Command: "api-key list"},
+	}}}}}
+	dir := t.TempDir()
+
+	if err := r.WriteHTMLReport(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(dir, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(data)
+	if !strings.Contains(page, "exit 1: none") {
+		t.Errorf("failed command not marked in Build health table:\n%s", page)
+	}
+	if !strings.Contains(page, "cannot show those writers") {
+		t.Errorf("limit line missing")
+	}
+}

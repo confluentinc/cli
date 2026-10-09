@@ -35,6 +35,59 @@ type ScenarioReport struct {
 type BuildHealth struct {
 	ReloginNeutral bool   `json:"relogin_neutral"`
 	ReloginDetail  string `json:"relogin_detail"`
+	// Audit lists which files each read-style command wrote; empty when TestStateChecks did not run.
+	Audit []AuditRow `json:"audit"`
+}
+
+// AuditRow is one audited command; ExitCode keeps a failed command from reading as a clean one
+// that measured nothing.
+type AuditRow struct {
+	Command  string   `json:"command"`
+	Expected bool     `json:"expected"`
+	ExitCode int      `json:"exit_code"`
+	Changed  []string `json:"changed"`
+}
+
+// auditKind labels a row as a command meant to write state or a read-style suspect.
+func auditKind(r AuditRow) string {
+	if r.Expected {
+		return "expected writer"
+	}
+	return "suspect"
+}
+
+// auditWrote renders the files a command wrote, with a failed command marked so it never reads
+// as a clean "none".
+func auditWrote(r AuditRow) string {
+	files := "none"
+	if len(r.Changed) > 0 {
+		files = strings.Join(r.Changed, ", ")
+	}
+	if r.ExitCode != 0 {
+		return fmt.Sprintf("exit %d: %s", r.ExitCode, files)
+	}
+	return files
+}
+
+// auditBad reports a suspect that wrote state.
+func auditBad(r AuditRow) bool {
+	return !r.Expected && len(r.Changed) > 0
+}
+
+// HealthSummary lists, per build, every suspect that wrote files and every command that failed.
+func (r Report) HealthSummary() string {
+	var b strings.Builder
+	for _, br := range r.Builds {
+		for _, row := range br.Health.Audit {
+			if auditBad(row) {
+				fmt.Fprintf(&b, "build %s: suspect %q wrote %s\n", br.Label, row.Command, strings.Join(row.Changed, ", "))
+			}
+			if row.ExitCode != 0 {
+				fmt.Fprintf(&b, "build %s: %q exit %d (measured a failed run)\n", br.Label, row.Command, row.ExitCode)
+			}
+		}
+	}
+	return b.String()
 }
 
 type BuildReport struct {
@@ -81,6 +134,9 @@ var reportTemplates = template.Must(template.New("report").Funcs(template.FuncMa
 	"sharedDamage":    sharedDamage,
 	"cellByName":      cellByName,
 	"pageName":        pageName,
+	"auditKind":       auditKind,
+	"auditWrote":      auditWrote,
+	"auditBad":        auditBad,
 }).ParseFS(templatesFS, "templates/*.tmpl"))
 
 // scenarioPage is the data a scenario page renders from: the scenario itself plus the build it ran
