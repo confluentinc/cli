@@ -77,6 +77,8 @@ func TestAgeLastUpdateAcrossLayouts(t *testing.T) {
 		`{"contexts":{"c":{"kafka":{"lkc-cool1":{"last_update":"2026-09-30T00:00:00Z"}}}}}`, 0o600)
 	secrets := filepath.Join(home, ".confluent-dev", "secrets.json")
 	mustWrite(t, secrets, `{"last_update":"keep"}`, 0o600)
+	upper := filepath.Join(home, ".confluent", "Secrets.json")
+	mustWrite(t, upper, `{"last_update":"keep"}`, 0o600)
 
 	n, err := AgeLastUpdate(home, old)
 
@@ -91,6 +93,9 @@ func TestAgeLastUpdateAcrossLayouts(t *testing.T) {
 	if !strings.Contains(string(s), "keep") {
 		t.Error("the secret store must never be rewritten")
 	}
+	if u, _ := os.ReadFile(upper); !strings.Contains(string(u), "keep") {
+		t.Error("the secret filter must be case-insensitive")
+	}
 	if info, _ := os.Stat(cfg); info.Mode().Perm() != 0o600 {
 		t.Errorf("mode changed to %v", info.Mode().Perm())
 	}
@@ -99,7 +104,7 @@ func TestAgeLastUpdateAcrossLayouts(t *testing.T) {
 func TestAgeLastUpdateKeepsLargeIntegersExact(t *testing.T) {
 	home := t.TempDir()
 	cfg := filepath.Join(home, ".confluent", "config.json")
-	mustWrite(t, cfg, `{"big":9007199254740993,"c":{"last_update":"2026-09-30T00:00:00Z"}}`, 0o600)
+	mustWrite(t, cfg, `{"big":9007199254740993,"x":"a<b&c","c":{"last_update":"2026-09-30T00:00:00Z"}}`, 0o600)
 
 	n, err := AgeLastUpdate(home, time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC))
 
@@ -109,6 +114,9 @@ func TestAgeLastUpdateKeepsLargeIntegersExact(t *testing.T) {
 	b, _ := os.ReadFile(cfg)
 	if !strings.Contains(string(b), `"big":9007199254740993`) {
 		t.Errorf("large integer was rounded through float64: %s", b)
+	}
+	if !strings.Contains(string(b), `"x":"a<b&c"`) {
+		t.Errorf("string values must not be HTML-escaped: %s", b)
 	}
 }
 

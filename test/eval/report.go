@@ -42,10 +42,26 @@ type BuildHealth struct {
 	StaleCache StaleCacheResult `json:"stale_cache"`
 }
 
-// StaleCacheResult is one build's outcome: "survives", "wiped", "aging n/a", or "error".
+// StaleCacheResult is one build's outcome: "survives", "wiped", "aging n/a", or "error". Control
+// is the same steps without aging, so a wipe can be attributed to staleness.
 type StaleCacheResult struct {
 	Outcome string `json:"outcome"`
 	Detail  string `json:"detail"`
+	Control string `json:"control"`
+}
+
+// CombineStaleCache joins the aged run with its no-aging control; a control that did not survive
+// means the aged outcome cannot be blamed on staleness.
+func CombineStaleCache(aged, control StaleCacheResult) StaleCacheResult {
+	if control.Outcome != "survives" {
+		return StaleCacheResult{
+			Outcome: "error",
+			Detail:  fmt.Sprintf("control %s: not attributable to staleness", control.Outcome),
+			Control: control.Outcome,
+		}
+	}
+	aged.Control = control.Outcome
+	return aged
 }
 
 // AuditRow is one audited command; ExitCode keeps a failed command from reading as a clean one

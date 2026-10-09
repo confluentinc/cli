@@ -52,12 +52,12 @@ func TestStateChecks(t *testing.T) {
 
 	t.Log("\n" + report.HealthSummary())
 	for _, br := range report.Builds {
-		t.Logf("build %s: stale cluster cache: %s %s", br.Label, br.Health.StaleCache.Outcome, br.Health.StaleCache.Detail)
+		t.Logf("build %s: stale cluster cache: %s (control %s) %s", br.Label, br.Health.StaleCache.Outcome, br.Health.StaleCache.Control, br.Health.StaleCache.Detail)
 	}
 	baseline, _ := eval.EndpointRoles(len(report.Builds))
-	if got := report.Builds[baseline].Health.StaleCache; got.Outcome != "wiped" {
-		t.Errorf("baseline %q: expected the stale-cache refresh to wipe the stored secret (spec reading of pkg/kafka/cluster.go), got %s: %s",
-			report.Builds[baseline].Label, got.Outcome, got.Detail)
+	if got := report.Builds[baseline].Health.StaleCache; got.Outcome != "wiped" || got.Control != "survives" {
+		t.Errorf("baseline %q: expected the stale-cache refresh to wipe the stored secret (spec reading of pkg/kafka/cluster.go) with a surviving no-aging control, got %s (control %s): %s",
+			report.Builds[baseline].Label, got.Outcome, got.Control, got.Detail)
 	}
 	writeHealthReport(t, report)
 }
@@ -89,12 +89,19 @@ func auditOne(t *testing.T, b eval.Build, cloudURL string, run eval.CommandFunc,
 	return eval.AuditRow{Command: cmd, Expected: expected, ExitCode: exitCode, Changed: eval.ChangedFiles(before, after)}
 }
 
-// staleCacheTrigger is the read-style command that refreshes an aged cluster entry.
-const staleCacheTrigger = "kafka cluster describe lkc-cool1"
-
-// staleCacheCheck stores a cluster secret, ages the cluster cache, triggers a refresh with a
-// read-style command, and probes the secret on a copy.
+// staleCacheCheck runs the stored-secret probe twice: with the cluster cache aged, and as a control
+// without aging, so a wipe is only reported when staleness is what caused it.
 func staleCacheCheck(t *testing.T, b eval.Build, cloudURL string, run eval.CommandFunc) eval.StaleCacheResult {
+	t.Helper()
+	aged := storedSecretProbe(t, b, cloudURL, run, true)
+	control := storedSecretProbe(t, b, cloudURL, run, false)
+	return eval.CombineStaleCache(aged, control)
+}
+
+// storedSecretProbe stores a cluster secret, optionally ages the cluster cache, then probes the
+// secret on a copy. The `api-key use` probe is itself the FindCluster call that rebuilds an
+// aged entry, so no separate refresh step runs.
+func storedSecretProbe(t *testing.T, b eval.Build, cloudURL string, run eval.CommandFunc, age bool) eval.StaleCacheResult {
 	t.Helper()
 	home := t.TempDir()
 	env := sessionEnvForTest(home)
@@ -104,15 +111,14 @@ func staleCacheCheck(t *testing.T, b eval.Build, cloudURL string, run eval.Comma
 			return eval.StaleCacheResult{Outcome: "error", Detail: fmt.Sprintf("%q: %s %s", step, inv.Err, inv.Stderr)}
 		}
 	}
-	n, err := eval.AgeLastUpdate(home, time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC))
-	if err != nil {
-		return eval.StaleCacheResult{Outcome: "error", Detail: err.Error()}
-	}
-	if n == 0 {
-		return eval.StaleCacheResult{Outcome: "aging n/a", Detail: "no last_update key found in this build's state"}
-	}
-	if inv := run(b.Bin, env, staleCacheTrigger); inv.Failed() {
-		return eval.StaleCacheResult{Outcome: "error", Detail: "refresh trigger failed: " + inv.Err + inv.Stderr}
+	if age {
+		n, err := eval.AgeLastUpdate(home, time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC))
+		if err != nil {
+			return eval.StaleCacheResult{Outcome: "error", Detail: err.Error()}
+		}
+		if n == 0 {
+			return eval.StaleCacheResult{Outcome: "aging n/a", Detail: "no last_update key found in this build's state"}
+		}
 	}
 	copyDir := t.TempDir()
 	if err := eval.CopyHome(home, copyDir); err != nil {

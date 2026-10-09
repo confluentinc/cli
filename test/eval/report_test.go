@@ -564,7 +564,7 @@ func TestBuildHealthTableMarksFailedCommandsNeverAsBareNone(t *testing.T) {
 	r := Report{Builds: []BuildReport{{Label: "main", Health: BuildHealth{Audit: []AuditRow{
 		{Command: "kafka cluster describe", ExitCode: 1},
 		{Command: "api-key list"},
-	}, StaleCache: StaleCacheResult{Outcome: "wiped", Detail: "secret gone"}}}}}
+	}, StaleCache: StaleCacheResult{Outcome: "wiped", Detail: "secret gone", Control: "survives"}}}}}
 	dir := t.TempDir()
 
 	if err := r.WriteHTMLReport(dir); err != nil {
@@ -588,7 +588,22 @@ func TestBuildHealthTableMarksFailedCommandsNeverAsBareNone(t *testing.T) {
 	if !strings.Contains(page, `<tr class="clean"><td><code>api-key list</code>`) {
 		t.Errorf("clean command must render clean:\n%s", page)
 	}
-	if !strings.Contains(page, "stale cluster cache: <b>wiped</b> (secret gone)") {
+	if !strings.Contains(page, "stale cluster cache: <b>wiped</b> (control: survives) (secret gone)") {
 		t.Errorf("stale-cache outcome missing:\n%s", page)
+	}
+}
+
+func TestCombineStaleCacheRefusesToBlameStalenessWhenControlFails(t *testing.T) {
+	aged := StaleCacheResult{Outcome: "wiped", Detail: "gone"}
+
+	wipedControl := CombineStaleCache(aged, StaleCacheResult{Outcome: "wiped"})
+	okControl := CombineStaleCache(aged, StaleCacheResult{Outcome: "survives"})
+
+	if wipedControl.Outcome != "error" || wipedControl.Control != "wiped" ||
+		wipedControl.Detail != "control wiped: not attributable to staleness" {
+		t.Errorf("control wiped = %+v", wipedControl)
+	}
+	if okControl.Outcome != "wiped" || okControl.Control != "survives" {
+		t.Errorf("control survives = %+v, want the aged outcome kept", okControl)
 	}
 }

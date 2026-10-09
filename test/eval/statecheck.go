@@ -78,7 +78,7 @@ func AgeLastUpdate(home string, to time.Time) (int, error) {
 	stamp := to.UTC().Format(time.RFC3339)
 	total := 0
 	err := filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || filepath.Ext(path) != ".json" || strings.Contains(d.Name(), "secret") {
+		if err != nil || d.IsDir() || filepath.Ext(path) != ".json" || strings.Contains(strings.ToLower(d.Name()), "secret") {
 			return err
 		}
 		info, err := d.Info()
