@@ -4,7 +4,7 @@ The eval harness measures the impact of state isolation on CLI robustness under 
 
 ## What It Proves
 
-In multi-agent scenarios where concurrent sessions share one home directory, a last-writer-wins race on shared state causes damage: collisions (an agent intends one outcome - e.g. active environment `env-596` - but reads another written by a concurrent peer), lost updates (one session's write silently overwrites another's, including stored API-key secrets), and torn-write config corruption. Isolation - giving each session its own home directory - eliminates these failure modes.
+In multi-agent scenarios where concurrent sessions share one home directory, a last-writer-wins race on shared state causes damage: collisions (an agent intends one outcome - e.g. active environment `env-596` - but reads another written by a concurrent peer), lost updates (one session's write silently overwrites another's, including stored API-key secrets), and torn-write config corruption. Isolation - giving each session its own home directory - eliminates these failure modes. In this README, `shared` means every session uses the same `HOME`, and `isolated` means each session gets its own `HOME`.
 
 Eight scenarios exercise this, each defined in its own file under `scenarios/` and collected in the `scenarios.All` registry. Each one declares a **tip expectation**: what its `shared` cell should show on the last build in a run (the stack tip). `fixed` means every shared trial must be clean, `still broken` means the shared cell must still show damage (only isolation fixes it), and `unmeasured` (the zero value) only reports.
 
@@ -34,22 +34,23 @@ Single build (the current checkout, built with `make build-for-integration-test`
 go test -tags eval ./test/eval/... -run 'TestEval|TestStateChecks'
 ```
 
-Build matrix (one binary per git ref, compared side by side). `buildrefs` builds each `label=ref` from a `git archive` extraction (the checkout is untouched), writes `test/bin/eval/<label>/confluent` plus `test/bin/eval/manifest.json`, and prints the `EVAL_BUILDS` value to use. The first build is the baseline and the last is the tip:
+Build matrix (one binary per git ref, compared side by side). `buildrefs` builds each `label=ref` from a `git archive` extraction (the checkout is untouched), writes `test/bin/eval/<label>/confluent` plus `test/bin/eval/manifest.json`, and prints a ready-to-use `EVAL_BUILDS="label=/abs/path,..."` line. Labels must match `[A-Za-z0-9._-]+` and must not be `.`, `..` or `manifest.json`. The first build is the baseline and the last is the tip. The `label=ref` pairs below are this stack's branch names; substitute your own refs. Paste the printed line as the prefix of the test command:
 
 ```bash
 go run ./test/eval/buildrefs main=main 1627=djs/channel-state-dir 1621=djs/config-write-safety \
   split-1=djs/split-1-cache-store split-2=djs/split-2-secret-store split-3=djs/split-3-config-store split-4=djs/split-4-migration
-EVAL_BUILDS="<printed value>" go test -tags eval ./test/eval/ -run 'TestEval|TestStateChecks' -count=1 -v
+<printed EVAL_BUILDS line> go test -tags eval ./test/eval/ -run 'TestEval|TestStateChecks' -count=1 -v
 ```
+
+Note: in single-build mode `TestEval` builds the checkout first. In matrix mode it builds nothing, and it preflights every build up front (a `login --url` against the mock), so a binary that isn't a `build-for-integration-test` build fails the run before any matrix time is spent.
 
 `TestEval` then:
 
-1. Builds nothing itself in matrix mode. It preflights every build up front (a `login --url` against the mock), so a binary that isn't a `build-for-integration-test` build fails the run before any matrix time is spent
-2. Starts a mock Confluent Cloud backend on a fixed port
-3. For each build, runs a re-login calibration, then for each scenario runs both the `shared` and `isolated` provisioners across 10 trials
-4. Each trial runs every session's `Setup` steps one session at a time, so shared-home setup can't race, then releases all sessions together to run their `Contend` steps (the racing writes), so any damage comes from the measured writes
-5. Runs each session's `Probe` commands, grades the session (see "How Grading Works"), and applies the endpoint assertions: `AssertIsolatedClean` on every build, `AssertSharedDamaged` on the baseline, and `AssertTip` (which maps `AssertSharedClean` or `AssertSharedDamaged` from the scenario's tip expectation) on the tip. Middle builds are report-only for the shared cell. A single-build run is a baseline with no tip
-6. Writes `test/eval/results/report.json` plus an HTML report under `test/eval/results/` (see "Reading the Report")
+1. Starts a mock Confluent Cloud backend on a fixed port
+2. For each build, runs a re-login calibration, then for each scenario runs both the `shared` and `isolated` provisioners across 10 trials
+3. Each trial runs every session's `Setup` steps one session at a time, so shared-home setup can't race, then releases all sessions together to run their `Contend` steps (the racing writes), so any damage comes from the measured writes
+4. Runs each session's `Probe` commands, grades the session (see "How Grading Works"), and applies the endpoint assertions: `AssertIsolatedClean` on every build, `AssertSharedDamaged` on the baseline, and `AssertTip` (which maps `AssertSharedClean` or `AssertSharedDamaged` from the scenario's tip expectation) on the tip. Middle builds are report-only for the shared cell. A single-build run is a baseline with no tip, so a single-build run on a checkout that already isolates state fails the shared-damaged assertion; use the matrix with an unfixed baseline for comparisons
+5. Writes `test/eval/results/report.json` plus an HTML report under `test/eval/results/` (see "Reading the Report"). `TestEval` reports violations with `t.Errorf`, so a red run still writes `report.json` and the HTML; look there for the failing cell. Only a preflight or calibration failure (`t.Fatalf`) produces no report
 
 `TestStateChecks` runs the write audit and stale-cache check per build and writes `test/eval/results/health.json` and `test/eval/results/health/`, so it never overwrites `TestEval`'s report. It also asserts that on the baseline the stale-cache check reports "wiped" with a surviving control.
 
@@ -120,7 +121,7 @@ Each scenario session runs in three phases: **Setup** (serial, one session at a 
 ## Reading the Report
 
 `TestEval` writes `test/eval/results/report.json` and a multi-page, theme-aware HTML report
-(follows the OS light/dark preference, no JavaScript):
+(follows the OS light/dark preference, no JavaScript). Start at `test/eval/results/index.html`; the matrix's shared column shows damage per build:
 
 - `test/eval/results/index.html` - the **matrix**: one row per scenario, one column per build, each cell the shared
   cell's "clean runs" (N of total trials where every session graded ok). Each row also shows
@@ -131,14 +132,13 @@ Each scenario session runs in three phases: **Setup** (serial, one session at a 
   not measured (skipped or not run on that build); `iso!` flags a cell whose isolated control
   was not clean, which is a harness problem rather than a build finding. Below the matrix, each build has a collapsible section with its
   per-scenario table (sessions x trials, shared and isolated clean runs, and a plain-text summary of
-  the shared damage) and, when `TestStateChecks` has run, a **Build health** table and the
-  stale-cache result.
+  the shared damage).
 - `test/eval/results/<build>--<scenario>.html` per build and scenario (both names run through the same slugify
   rule as the links) - the full cell-summary table plus the `<details>` drill-down: trial -> session
   -> invocation, with each invocation's phase, stdout and stderr.
-- `test/eval/results/health/index.html` and `health.json` - the same report layout written by `TestStateChecks`.
+- `test/eval/results/health/index.html` and `health.json` - the `TestStateChecks` report, with the Build health table and stale-cache result filled in.
 
-**Build health** lists each audited command with its kind (`expected writer` or `suspect`) and the files it wrote. A suspect that wrote any
+**Build health** (only in `test/eval/results/health/index.html`, written by `TestStateChecks`) lists each audited command with its kind (`expected writer` or `suspect`) and the files it wrote. A suspect that wrote any
 file is marked, and a command that exited nonzero is marked too, so a failed command that wrote nothing never reads as a clean measurement. The stale-cache line shows `survives`, `wiped`, `aging n/a` or
 `error`, with the no-aging control's outcome. A control that did not survive makes the result `error`
 ("not attributable to staleness"), so a wipe is only reported when aging caused it.
@@ -240,12 +240,12 @@ Each "session" within a trial represents one concurrent agent's home directory. 
   `still broken` by design.
 - **`isTest` builds:** they disable the update-check and feature-flag cache writers, so the write
   audit can't see those.
-- **State directory:** builds stacked on the channel-state-dir layer write under `.confluent-dev/`
-  instead of `.confluent/`. The harness never hardcodes either one (it copies and snapshots whole
+- **State directory:** builds stacked on the channel-state-dir layer write under a channel-suffixed state directory
+  (for example `.confluent-dev/`) instead of `.confluent/`. The harness never hardcodes either one (it copies and snapshots whole
   homes and grades through the CLI).
 - **Write audit:** a read command that writes state isn't necessarily a `FindCluster` call.
   `kafka cluster describe` writes `config.json` but doesn't call `FindCluster`.
-- **Stale-cache check:** the trigger is the `api-key use` probe itself (a `FindCluster` caller),
+- **Stale-cache check:** the trigger is the `api-key use` probe itself (a command that looks the cluster up in the local cache, via `FindCluster`),
   run on a home whose `last_update` timestamps were backdated. A no-aging control must survive for
   "wiped" to count.
 - **Windows:** the statecheck files are `eval && !windows`, and `buildrefs` needs `tar` and `git`.
@@ -254,28 +254,11 @@ Each "session" within a trial represents one concurrent agent's home directory. 
 
 ## Snapshots
 
-`test/eval/results/_baseline-v4-*` and `_v5-split1-*` are hand-saved archives of earlier reports in
-the old single-build schema. Nothing reads them, and `results/` is gitignored.
+Older single-build reports saved under `results/` may use an earlier JSON schema; nothing reads them.
 
 ## Designed-for Growth
 
-The harness is structured to grow into three orthogonal dimensions:
-
-1. **Build** (git ref -> binary)
-   - Today: the current checkout, or any list of `isTest` binaries from `EVAL_BUILDS` (usually made by `buildrefs`)
-
-2. **Provisioner** (state isolation strategy)
-   - Today: `shared` (all sessions -> same HOME) and `isolated` (each session -> unique HOME)
-   - Future: provider-specific isolation strategies as agent layers land
-
-3. **Scenario** (concurrent behavior under test)
-   - Today: the eight scenarios in the `scenarios.All` registry - see "What It Proves" above
-   - Future: a real headless agent layer (`claude -p` + `PostToolUse` hook), live-CCloud smoke tests
-
-`TestEval` iterates over builds, then `scenarios.All`, then both provisioners; `Report` nests
-`BuildReport` -> `ScenarioReport` -> `CellReport` (keyed by cell name, e.g., `"shared"`, `"isolated"`) -> `TrialResult` ->
-`SessionOutcome` to support arbitrary build x provisioner x scenario combinations, and per-session
-drill-down.
+The harness varies along three independent dimensions: **build** (a git ref built into a binary), **provisioner** (`shared` or `isolated` homes) and **scenario**. Future work: provider-specific isolation strategies as agent layers land, a real headless agent layer (`claude -p` + `PostToolUse` hook), and live-CCloud smoke tests.
 
 ## Architecture
 
