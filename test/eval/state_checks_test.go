@@ -39,9 +39,13 @@ func TestStateChecks(t *testing.T) {
 	cloudURL := backend.GetCloudUrl()
 	run := realRun(t.TempDir())
 
-	report := eval.Report{GeneratedAt: time.Now().UTC().Format(time.RFC3339)}
+	// preflight every build up front so a bad one fails the run before any audit time is spent.
 	for _, b := range builds {
 		preflightLogin(t, b, cloudURL, run)
+	}
+
+	report := eval.Report{GeneratedAt: time.Now().UTC().Format(time.RFC3339)}
+	for _, b := range builds {
 		br := eval.BuildReport{Label: b.Label, Ref: b.Ref, SHA: b.SHA}
 		for _, ac := range auditCommands {
 			br.Health.Audit = append(br.Health.Audit, auditOne(t, b, cloudURL, run, ac.Cmd, ac.Expected))

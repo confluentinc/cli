@@ -24,6 +24,7 @@
 </details>
 
 <div class="meta">macOS/Linux only; Windows (DPAPI) not measured; <code>isTest</code> builds (cache writers disabled); {{len .Builds}} build(s), shared pass^k shown as clean runs / trials.</div>
+{{$r := .}}{{$rows := .Matrix}}{{if $rows}}
 <div class="legend meta">
 <span class="good">clean</span><span class="bad">damaged</span>
 <span class="bad">REGRESSION</span> tip expected fixed
@@ -34,19 +35,21 @@
 <span class="iso-anomaly">iso!</span> isolated control was not clean
 </div>
 <div class="scroll"><table class="matrix">
-<tr><th>Scenario</th>{{range .Builds}}<th><a href="#build-{{slugify .Label}}">{{.Label}}</a>{{if .SHA}}<br><span class="mono meta">{{.SHA}}</span>{{end}}</th>{{end}}</tr>
-{{range .Matrix}}
+<tr><th>Scenario</th>{{range $r.Builds}}<th><a href="#build-{{slugify .Label}}">{{.Label}}</a>{{if .SHA}}<br><span class="mono meta">{{.SHA}}</span>{{end}}</th>{{end}}</tr>
+{{range $rows}}
 <tr><td>{{.Scenario}}<br><span class="meta">tip: {{.Tip}}</span></td>
 {{range .Cells}}<td class="num{{if eq .Class "known"}} cell-known{{end}}" title="{{.Title}}">{{if .Href}}<a href="{{.Href}}">{{end}}<span class="{{.Class}}">{{.Text}}</span>{{if .Href}}</a>{{end}}{{if .Badge}}<span class="tag {{.Class}}">{{.Badge}}</span>{{end}}{{if .IsolatedAnomaly}}<span class="iso-anomaly">iso!</span>{{end}}</td>{{end}}
 </tr>
 {{end}}
 </table></div>
+{{end}}
 
 {{$cleanRunsTip := "fraction of trials with zero collisions, corruptions, or errors (pass^k)"}}
 {{range .Builds}}
 {{$b := .}}
-<details id="build-{{slugify .Label}}"><summary>{{.Label}}{{if .SHA}} ({{.SHA}}){{end}}</summary>
-<table>
+<details id="build-{{slugify .Label}}"{{if not .Scenarios}} open{{end}}><summary>{{.Label}}{{if .SHA}} ({{.SHA}}){{end}}</summary>
+{{with .Health.ReloginLine}}<div class="meta">{{.}}</div>{{end}}
+{{if .Scenarios}}<table>
 <tr>
 <th>Scenario</th>
 <th class="num">Sessions &times; Trials</th>
@@ -67,7 +70,7 @@
 <td>{{sharedDamage $shared}}</td>{{end}}
 </tr>
 {{end}}
-</table>
+</table>{{end}}
 {{if .Health.Audit}}
 <h3>Build health</h3>
 <table>

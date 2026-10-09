@@ -33,13 +33,28 @@ type ScenarioReport struct {
 
 // BuildHealth records calibration results that decide which scenarios are meaningful on a build.
 type BuildHealth struct {
-	ReloginNeutral bool   `json:"relogin_neutral"`
-	ReloginDetail  string `json:"relogin_detail"`
+	// ReloginNeutral is nil when calibration did not run (the health-only report).
+	ReloginNeutral *bool  `json:"relogin_neutral,omitempty"`
+	ReloginDetail  string `json:"relogin_detail,omitempty"`
 	// Audit lists which files each read-style command wrote; empty when TestStateChecks did not run.
 	Audit []AuditRow `json:"audit"`
 	// StaleCache is whether a stored cluster secret survives a stale-cache refresh; zero when
 	// TestStateChecks did not run.
 	StaleCache StaleCacheResult `json:"stale_cache"`
+}
+
+// ReloginLine is the one-line calibration verdict for the report, empty when calibration did not run.
+func (h BuildHealth) ReloginLine() string {
+	if h.ReloginNeutral == nil {
+		return ""
+	}
+	if *h.ReloginNeutral {
+		return "re-login calibration: neutral"
+	}
+	if h.ReloginDetail == "" {
+		return "re-login calibration: not neutral"
+	}
+	return "re-login calibration: not neutral (" + h.ReloginDetail + ")"
 }
 
 // StaleCacheResult is one build's outcome: "survives", "wiped", "aging n/a", or "error". Control
@@ -208,7 +223,11 @@ func (r Report) Summary() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "eval report (generated %s)\n", r.GeneratedAt)
 	for _, br := range r.Builds {
-		fmt.Fprintf(&b, "build %s (%s)\n", br.Label, br.SHA)
+		if br.SHA == "" {
+			fmt.Fprintf(&b, "build %s\n", br.Label)
+		} else {
+			fmt.Fprintf(&b, "build %s (%s)\n", br.Label, br.SHA)
+		}
 		for _, sc := range br.Scenarios {
 			fmt.Fprintf(&b, "scenario: %s\n", sc.Name)
 			if sc.Skipped != "" {

@@ -84,7 +84,7 @@ func TestEval(t *testing.T) {
 		if err != nil {
 			t.Fatalf("build %q: re-login calibration: %v", b.Label, err)
 		}
-		br := eval.BuildReport{Label: b.Label, Ref: b.Ref, SHA: b.SHA, Health: eval.BuildHealth{ReloginNeutral: neutral, ReloginDetail: detail}}
+		br := eval.BuildReport{Label: b.Label, Ref: b.Ref, SHA: b.SHA, Health: eval.BuildHealth{ReloginNeutral: &neutral, ReloginDetail: detail}}
 		for _, sc := range scenarios.All {
 			scripts := sc.Sessions(cloudURL)
 			if sc.NeedsRelogin && !neutral {

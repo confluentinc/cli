@@ -636,6 +636,101 @@ func TestBuildHealthTableMarksFailedCommandsNeverAsBareNone(t *testing.T) {
 	}
 }
 
+func renderIndex(t *testing.T, r Report) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := r.WriteHTMLReport(dir); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestBuildHealthOmitsReloginFieldsWhenCalibrationDidNotRun(t *testing.T) {
+	health := BuildHealth{}
+
+	data, err := json.Marshal(health)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "relogin") {
+		t.Errorf("uncalibrated health serialized relogin fields: %s", data)
+	}
+}
+
+func TestBuildHealthReloginLine(t *testing.T) {
+	yes, no := true, false
+	tests := []struct {
+		name   string
+		health BuildHealth
+		want   string
+	}{
+		{"not calibrated", BuildHealth{}, ""},
+		{"neutral", BuildHealth{ReloginNeutral: &yes}, "re-login calibration: neutral"},
+		{"not neutral", BuildHealth{ReloginNeutral: &no, ReloginDetail: "secret lost"}, "re-login calibration: not neutral (secret lost)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := tt.health.ReloginLine()
+
+			if got != tt.want {
+				t.Errorf("ReloginLine() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestIndexRendersCalibrationLineOnlyWhenCalibrated(t *testing.T) {
+	no := false
+	calibrated := Report{Builds: []BuildReport{{Label: "main", Health: BuildHealth{ReloginNeutral: &no, ReloginDetail: "secret lost"}}}}
+	uncalibrated := Report{Builds: []BuildReport{{Label: "main"}}}
+
+	withLine := renderIndex(t, calibrated)
+	withoutLine := renderIndex(t, uncalibrated)
+
+	if !strings.Contains(withLine, "re-login calibration: not neutral (secret lost)") {
+		t.Errorf("calibration line missing:\n%s", withLine)
+	}
+	if strings.Contains(withoutLine, "re-login calibration") {
+		t.Errorf("calibration line rendered without calibration:\n%s", withoutLine)
+	}
+}
+
+func TestIndexOpensScenarioLessBuildsAndSkipsTheEmptyMatrix(t *testing.T) {
+	healthOnly := Report{Builds: []BuildReport{{Label: "main", Health: BuildHealth{Audit: []AuditRow{{Command: "api-key list"}}}}}}
+	full := sampleReport()
+
+	healthPage := renderIndex(t, healthOnly)
+	fullPage := renderIndex(t, full)
+
+	if !strings.Contains(healthPage, `<details id="build-main" open>`) {
+		t.Errorf("health-only build section should start open:\n%s", healthPage)
+	}
+	if strings.Contains(healthPage, `class="matrix"`) {
+		t.Errorf("empty matrix rendered on the health page:\n%s", healthPage)
+	}
+	if strings.Contains(fullPage, " open>") || !strings.Contains(fullPage, `class="matrix"`) {
+		t.Errorf("scenario report should keep collapsed builds and the matrix:\n%s", fullPage)
+	}
+}
+
+func TestSummaryOmitsEmptySHAParens(t *testing.T) {
+	r := Report{Builds: []BuildReport{{Label: "main"}, {Label: "tip", SHA: "abc123"}}}
+
+	got := r.Summary()
+
+	if strings.Contains(got, "()") {
+		t.Errorf("summary has empty parens:\n%s", got)
+	}
+	if !strings.Contains(got, "build main\n") || !strings.Contains(got, "build tip (abc123)\n") {
+		t.Errorf("summary = %q", got)
+	}
+}
+
 func TestCombineStaleCache(t *testing.T) {
 	tests := []struct {
 		name    string
