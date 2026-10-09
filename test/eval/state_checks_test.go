@@ -3,6 +3,7 @@
 package eval_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -45,10 +46,19 @@ func TestStateChecks(t *testing.T) {
 		for _, ac := range auditCommands {
 			br.Health.Audit = append(br.Health.Audit, auditOne(t, b, cloudURL, run, ac.Cmd, ac.Expected))
 		}
+		br.Health.StaleCache = staleCacheCheck(t, b, cloudURL, run)
 		report.Builds = append(report.Builds, br)
 	}
 
 	t.Log("\n" + report.HealthSummary())
+	for _, br := range report.Builds {
+		t.Logf("build %s: stale cluster cache: %s %s", br.Label, br.Health.StaleCache.Outcome, br.Health.StaleCache.Detail)
+	}
+	baseline, _ := eval.EndpointRoles(len(report.Builds))
+	if got := report.Builds[baseline].Health.StaleCache; got.Outcome != "wiped" {
+		t.Errorf("baseline %q: expected the stale-cache refresh to wipe the stored secret (spec reading of pkg/kafka/cluster.go), got %s: %s",
+			report.Builds[baseline].Label, got.Outcome, got.Detail)
+	}
 	writeHealthReport(t, report)
 }
 
@@ -72,7 +82,52 @@ func auditOne(t *testing.T, b eval.Build, cloudURL string, run eval.CommandFunc,
 	if err != nil {
 		t.Fatal(err)
 	}
-	return eval.AuditRow{Command: cmd, Expected: expected, ExitCode: inv.ExitCode, Changed: eval.ChangedFiles(before, after)}
+	exitCode := inv.ExitCode
+	if inv.Failed() && exitCode == 0 {
+		exitCode = -1 // a launch failure has no exit code and must never read as clean
+	}
+	return eval.AuditRow{Command: cmd, Expected: expected, ExitCode: exitCode, Changed: eval.ChangedFiles(before, after)}
+}
+
+// staleCacheTrigger is the read-style command that refreshes an aged cluster entry.
+const staleCacheTrigger = "kafka cluster describe lkc-cool1"
+
+// staleCacheCheck stores a cluster secret, ages the cluster cache, triggers a refresh with a
+// read-style command, and probes the secret on a copy.
+func staleCacheCheck(t *testing.T, b eval.Build, cloudURL string, run eval.CommandFunc) eval.StaleCacheResult {
+	t.Helper()
+	home := t.TempDir()
+	env := sessionEnvForTest(home)
+	setup := []string{"login --url " + cloudURL, "kafka cluster use lkc-cool1", "api-key store UIAPIKEY100 UIAPISECRET100 --resource lkc-cool1"}
+	for _, step := range setup {
+		if inv := run(b.Bin, env, step); inv.Failed() {
+			return eval.StaleCacheResult{Outcome: "error", Detail: fmt.Sprintf("%q: %s %s", step, inv.Err, inv.Stderr)}
+		}
+	}
+	n, err := eval.AgeLastUpdate(home, time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		return eval.StaleCacheResult{Outcome: "error", Detail: err.Error()}
+	}
+	if n == 0 {
+		return eval.StaleCacheResult{Outcome: "aging n/a", Detail: "no last_update key found in this build's state"}
+	}
+	if inv := run(b.Bin, env, staleCacheTrigger); inv.Failed() {
+		return eval.StaleCacheResult{Outcome: "error", Detail: "refresh trigger failed: " + inv.Err + inv.Stderr}
+	}
+	copyDir := t.TempDir()
+	if err := eval.CopyHome(home, copyDir); err != nil {
+		return eval.StaleCacheResult{Outcome: "error", Detail: err.Error()}
+	}
+
+	inv := run(b.Bin, sessionEnvForTest(copyDir), "api-key use UIAPIKEY100 --resource lkc-cool1")
+
+	switch eval.Classify(inv) {
+	case eval.SignalOK:
+		return eval.StaleCacheResult{Outcome: "survives"}
+	case eval.SignalMissing:
+		return eval.StaleCacheResult{Outcome: "wiped", Detail: "stored secret gone after a stale-cache refresh"}
+	}
+	return eval.StaleCacheResult{Outcome: "error", Detail: inv.Err + inv.Stderr}
 }
 
 // writeHealthReport writes into its own paths so it never overwrites TestEval's report.json and

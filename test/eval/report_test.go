@@ -564,7 +564,7 @@ func TestBuildHealthTableMarksFailedCommandsNeverAsBareNone(t *testing.T) {
 	r := Report{Builds: []BuildReport{{Label: "main", Health: BuildHealth{Audit: []AuditRow{
 		{Command: "kafka cluster describe", ExitCode: 1},
 		{Command: "api-key list"},
-	}}}}}
+	}, StaleCache: StaleCacheResult{Outcome: "wiped", Detail: "secret gone"}}}}}
 	dir := t.TempDir()
 
 	if err := r.WriteHTMLReport(dir); err != nil {
@@ -581,5 +581,14 @@ func TestBuildHealthTableMarksFailedCommandsNeverAsBareNone(t *testing.T) {
 	}
 	if !strings.Contains(page, "cannot show those writers") {
 		t.Errorf("limit line missing")
+	}
+	if !strings.Contains(page, `<tr class="dirty"><td><code>kafka cluster describe</code>`) {
+		t.Errorf("failed command that wrote nothing must render dirty:\n%s", page)
+	}
+	if !strings.Contains(page, `<tr class="clean"><td><code>api-key list</code>`) {
+		t.Errorf("clean command must render clean:\n%s", page)
+	}
+	if !strings.Contains(page, "stale cluster cache: <b>wiped</b> (secret gone)") {
+		t.Errorf("stale-cache outcome missing:\n%s", page)
 	}
 }

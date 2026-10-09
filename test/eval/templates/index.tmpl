@@ -72,11 +72,12 @@
 <table>
 <tr><th>Command</th><th>Kind</th><th>Files written</th></tr>
 {{range .Health.Audit}}
-<tr class="{{if auditBad .}}dirty{{else}}clean{{end}}"><td><code>{{.Command}}</code></td><td>{{auditKind .}}</td><td{{if or (auditBad .) (ne .ExitCode 0)}} class="bad"{{end}}>{{auditWrote .}}</td></tr>
+<tr class="{{if or (auditBad .) (ne .ExitCode 0)}}dirty{{else}}clean{{end}}"><td><code>{{.Command}}</code></td><td>{{auditKind .}}</td><td{{if or (auditBad .) (ne .ExitCode 0)}} class="bad"{{end}}>{{auditWrote .}}</td></tr>
 {{end}}
 </table>
 <div class="meta"><code>isTest</code> builds disable the update-check and feature-flag cache writers, so this table cannot show those writers.</div>
 {{end}}
+{{if .Health.StaleCache.Outcome}}<div class="meta">stale cluster cache: <b>{{.Health.StaleCache.Outcome}}</b>{{if .Health.StaleCache.Detail}} ({{.Health.StaleCache.Detail}}){{end}}</div>{{end}}
 </details>
 {{end}}
 </body>

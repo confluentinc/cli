@@ -37,6 +37,15 @@ type BuildHealth struct {
 	ReloginDetail  string `json:"relogin_detail"`
 	// Audit lists which files each read-style command wrote; empty when TestStateChecks did not run.
 	Audit []AuditRow `json:"audit"`
+	// StaleCache is whether a stored cluster secret survives a stale-cache refresh; zero when
+	// TestStateChecks did not run.
+	StaleCache StaleCacheResult `json:"stale_cache"`
+}
+
+// StaleCacheResult is one build's outcome: "survives", "wiped", "aging n/a", or "error".
+type StaleCacheResult struct {
+	Outcome string `json:"outcome"`
+	Detail  string `json:"detail"`
 }
 
 // AuditRow is one audited command; ExitCode keeps a failed command from reading as a clean one
