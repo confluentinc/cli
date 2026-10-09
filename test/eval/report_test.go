@@ -371,8 +371,51 @@ func TestMatrixTipBadgeFollowsTheHarnessAssertion(t *testing.T) {
 	if got.Badge == "known" || got.Class == "known" {
 		t.Errorf("an error-only tip cell must not read as known (AssertTip flags it): %+v", got)
 	}
-	if got.Badge != "unexpected pass" {
-		t.Errorf("badge = %q, want %q", got.Badge, "unexpected pass")
+	if got.Badge != "errors only" || got.Class != "warn" || got.Title != errorsOnlyTitle {
+		t.Errorf("error-only tip cell = %+v, want warn / errors only / %q", got, errorsOnlyTitle)
+	}
+}
+
+func TestMatrixCleanStillBrokenTipStaysUnexpectedPass(t *testing.T) {
+	r := Report{Builds: []BuildReport{
+		{Label: "main", Scenarios: []ScenarioReport{matrixScenario("a", "still broken", matrixDirtyShared, matrixCleanIso)}},
+		{Label: "tip", Scenarios: []ScenarioReport{matrixScenario("a", "still broken", matrixCleanShared, matrixCleanIso)}},
+	}}
+
+	got := r.Matrix()[0].Cells[1]
+
+	if got.Badge != "unexpected pass" || got.Class != "warn" {
+		t.Errorf("clean still-broken tip = %+v, want warn / unexpected pass", got)
+	}
+}
+
+func TestMatrixMiddleBuildErrorOnlyIsLabeledNotDamage(t *testing.T) {
+	r := Report{Builds: []BuildReport{
+		{Label: "b0", Scenarios: []ScenarioReport{matrixScenario("a", "fixed", matrixDirtyShared, matrixCleanIso)}},
+		{Label: "b1", Scenarios: []ScenarioReport{matrixScenario("a", "fixed", matrixErrorShared, matrixCleanIso)}},
+		{Label: "b2", Scenarios: []ScenarioReport{matrixScenario("a", "fixed", matrixCleanShared, matrixCleanIso)}},
+	}}
+
+	cells := r.Matrix()[0].Cells
+
+	if got := cells[1]; got.Class != "warn" || got.Badge != "errors only" || got.Title != errorsOnlyTitle {
+		t.Errorf("middle error-only cell = %+v, want warn / errors only / %q", got, errorsOnlyTitle)
+	}
+}
+
+func TestMatrixDamagedCellTitleSummarizesTheDamage(t *testing.T) {
+	r := Report{Builds: []BuildReport{
+		{Label: "b0", Scenarios: []ScenarioReport{matrixScenario("a", "fixed", matrixDirtyShared, matrixCleanIso)}},
+		{Label: "b1", Scenarios: []ScenarioReport{matrixScenario("a", "fixed", matrixCleanShared, matrixCleanIso)}},
+	}}
+
+	cells := r.Matrix()[0].Cells
+
+	if cells[0].Title != "50.0% collision" {
+		t.Errorf("damaged cell title = %q, want the damage summary", cells[0].Title)
+	}
+	if cells[1].Title != "" {
+		t.Errorf("clean cell title = %q, want none", cells[1].Title)
 	}
 }
 
@@ -593,17 +636,73 @@ func TestBuildHealthTableMarksFailedCommandsNeverAsBareNone(t *testing.T) {
 	}
 }
 
-func TestCombineStaleCacheRefusesToBlameStalenessWhenControlFails(t *testing.T) {
-	aged := StaleCacheResult{Outcome: "wiped", Detail: "gone"}
-
-	wipedControl := CombineStaleCache(aged, StaleCacheResult{Outcome: "wiped"})
-	okControl := CombineStaleCache(aged, StaleCacheResult{Outcome: "survives"})
-
-	if wipedControl.Outcome != "error" || wipedControl.Control != "wiped" ||
-		wipedControl.Detail != "control wiped: not attributable to staleness" {
-		t.Errorf("control wiped = %+v", wipedControl)
+func TestCombineStaleCache(t *testing.T) {
+	tests := []struct {
+		name    string
+		aged    StaleCacheResult
+		control StaleCacheResult
+		want    StaleCacheResult
+	}{
+		{
+			"control wiped",
+			StaleCacheResult{Outcome: "wiped", Detail: "gone"},
+			StaleCacheResult{Outcome: "wiped"},
+			StaleCacheResult{Outcome: "error", Detail: "control wiped: not attributable to staleness", Control: "wiped"},
+		},
+		{
+			"control error",
+			StaleCacheResult{Outcome: "wiped", Detail: "gone"},
+			StaleCacheResult{Outcome: "error", Detail: "login: boom"},
+			StaleCacheResult{Outcome: "error", Detail: "control run failed: login: boom", Control: "error"},
+		},
+		{
+			"control survives keeps the aged outcome",
+			StaleCacheResult{Outcome: "wiped", Detail: "gone"},
+			StaleCacheResult{Outcome: "survives"},
+			StaleCacheResult{Outcome: "wiped", Detail: "gone", Control: "survives"},
+		},
+		{
+			"aged error with control survives",
+			StaleCacheResult{Outcome: "error", Detail: "probe unclassifiable"},
+			StaleCacheResult{Outcome: "survives"},
+			StaleCacheResult{Outcome: "error", Detail: "probe unclassifiable", Control: "survives"},
+		},
+		{
+			"aging n/a with control survives",
+			StaleCacheResult{Outcome: "aging n/a", Detail: "no last_update key"},
+			StaleCacheResult{Outcome: "survives"},
+			StaleCacheResult{Outcome: "aging n/a", Detail: "no last_update key", Control: "survives"},
+		},
 	}
-	if okControl.Outcome != "wiped" || okControl.Control != "survives" {
-		t.Errorf("control survives = %+v, want the aged outcome kept", okControl)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := CombineStaleCache(tt.aged, tt.control)
+
+			if got != tt.want {
+				t.Errorf("got %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestTipExpectationFromStringRoundTrips(t *testing.T) {
+	tests := []struct {
+		in   string
+		want TipExpectation
+	}{
+		{TipUnmeasured.String(), TipUnmeasured},
+		{TipFixed.String(), TipFixed},
+		{TipStillBroken.String(), TipStillBroken},
+		{"no-such-expectation", TipUnmeasured},
+		{"", TipUnmeasured},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			got := tipExpectationFromString(tt.in)
+
+			if got != tt.want {
+				t.Errorf("tipExpectationFromString(%q) = %v, want %v", tt.in, got, tt.want)
+			}
+		})
 	}
 }

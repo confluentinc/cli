@@ -54,11 +54,11 @@ type StaleCacheResult struct {
 // means the aged outcome cannot be blamed on staleness.
 func CombineStaleCache(aged, control StaleCacheResult) StaleCacheResult {
 	if control.Outcome != "survives" {
-		return StaleCacheResult{
-			Outcome: "error",
-			Detail:  fmt.Sprintf("control %s: not attributable to staleness", control.Outcome),
-			Control: control.Outcome,
+		detail := fmt.Sprintf("control %s: not attributable to staleness", control.Outcome)
+		if control.Outcome == "error" {
+			detail = "control run failed: " + control.Detail
 		}
+		return StaleCacheResult{Outcome: "error", Detail: detail, Control: control.Outcome}
 	}
 	aged.Control = control.Outcome
 	return aged
@@ -390,6 +390,17 @@ func (r Report) Matrix() []MatrixRow {
 	return rows
 }
 
+const (
+	errorsOnlyBadge = "errors only"
+	errorsOnlyTitle = "no collision/corruption observed; harness or build fault"
+)
+
+// errorsOnly is a damaged cell with no collision or corruption, so the damage is a harness or build
+// fault rather than demonstrated crosstalk.
+func errorsOnly(m CellMetrics) bool {
+	return m.ErrorRate > 0 && m.CollisionRate == 0 && m.CorruptionRate == 0
+}
+
 func matrixCell(build string, sc ScenarioReport, isTip bool) MatrixCell {
 	cell := MatrixCell{Href: pageName(build, sc.Name)}
 	if isolated, ok := findCell(sc.Cells, "isolated"); ok {
@@ -400,11 +411,14 @@ func matrixCell(build string, sc ScenarioReport, isTip bool) MatrixCell {
 		cell.Text, cell.Class, cell.Title = "n/m", "na", "no shared cell recorded"
 		return cell
 	}
-	clean := cellIsClean(shared.Metrics)
 	cell.Text = cleanRuns(shared)
-	cell.Class = "bad"
-	if clean {
+	switch {
+	case cellIsClean(shared.Metrics):
 		cell.Class = "good"
+	case errorsOnly(shared.Metrics):
+		cell.Class, cell.Badge, cell.Title = "warn", errorsOnlyBadge, errorsOnlyTitle
+	default:
+		cell.Class, cell.Title = "bad", sharedDamage(shared)
 	}
 	if !isTip {
 		return cell
@@ -415,12 +429,12 @@ func matrixCell(build string, sc ScenarioReport, isTip bool) MatrixCell {
 	switch expectation {
 	case TipFixed:
 		if !met {
-			cell.Badge, cell.Title = "REGRESSION", "expected fixed on the tip"
+			cell.Class, cell.Badge, cell.Title = "bad", "REGRESSION", "expected fixed on the tip"
 		}
 	case TipStillBroken:
 		if met {
 			cell.Class, cell.Badge, cell.Title = "known", "known", "expected: only isolation fixes this"
-		} else {
+		} else if !errorsOnly(shared.Metrics) {
 			cell.Class, cell.Badge, cell.Title = "warn", "unexpected pass", "expected still broken; update the expectation"
 		}
 	default:
