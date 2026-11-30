@@ -65,8 +65,9 @@ func (s *CLILiveTestSuite) TestKafkaTopicCRUDLive() {
 			Retries: 5,
 		},
 		{
-			Name: "Describe updated topic config",
-			Args: "kafka topic configuration list " + topicName + " -o json",
+			Name:    "Describe updated topic config",
+			Args:    "kafka topic configuration list " + topicName + " -o json",
+			Retries: 5,
 			WantFunc: func(t *testing.T, output string, _ *LiveTestState) {
 				t.Helper()
 				require.Contains(t, output, "retention.ms", "output should contain retention.ms config")
