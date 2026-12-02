@@ -44,7 +44,6 @@ type LightningClient struct {
 
 func NewLightningClient(url, userAgent string, unsafeTrace bool, authToken string) *LightningClient {
 	cfg := rtcesqlv1.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.DefaultHeader = map[string]string{lightningSyncOnlyHeader: "true"}
 	cfg.HTTPClient = httpclient.New(newLightningHttpConfig())
 	cfg.Servers = rtcesqlv1.ServerConfigurations{{URL: url}}

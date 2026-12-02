@@ -35,7 +35,6 @@ type FlinkGatewayClient struct {
 
 func NewFlinkGatewayClient(url, userAgent string, unsafeTrace bool, authToken string) *FlinkGatewayClient {
 	cfg := flinkgatewayv1.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	httpConfig := httpclient.Default
 	httpConfig.CheckRedirect = checkRedirect
 	cfg.HTTPClient = httpclient.New(httpConfig)

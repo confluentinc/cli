@@ -26,7 +26,6 @@ type KafkaRestClient struct {
 
 func NewKafkaRestClient(url, clusterId, userAgent, authToken string, unsafeTrace bool) *KafkaRestClient {
 	cfg := kafkarestv3.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpclient.New(httpclient.Default)
 	cfg.Servers = kafkarestv3.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent
