@@ -9,7 +9,7 @@ import (
 	"github.com/confluentinc/cli/v4/pkg/errors"
 )
 
-func newProviderIntegrationV2Client(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *piv2.APIClient {
+func newProviderIntegrationV2Client(httpClient *http.Client, url, userAgent string) *piv2.APIClient {
 	configuration := piv2.NewConfiguration()
 	configuration.HTTPClient = httpClient
 	configuration.UserAgent = userAgent
@@ -18,7 +18,6 @@ func newProviderIntegrationV2Client(httpClient *http.Client, url, userAgent stri
 			URL: url,
 		},
 	}
-	configuration.Debug = unsafeTrace
 	return piv2.NewAPIClient(configuration)
 }
 

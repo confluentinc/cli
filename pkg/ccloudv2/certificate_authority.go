@@ -9,9 +9,8 @@ import (
 	"github.com/confluentinc/cli/v4/pkg/errors"
 )
 
-func newCertificateAuthorityClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *certificateauthorityv2.APIClient {
+func newCertificateAuthorityClient(httpClient *http.Client, url, userAgent string) *certificateauthorityv2.APIClient {
 	cfg := certificateauthorityv2.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = certificateauthorityv2.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

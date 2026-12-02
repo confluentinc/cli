@@ -33,6 +33,8 @@ type Config struct {
 	CheckRedirect func(*http.Request, []*http.Request) error // nil follows up to 10 redirects
 	RetryStatus   func(*http.Response) bool                  // replaces the status rules in checkRetry; nil uses them
 
+	OmitTraceBody bool // omit response body from unsafe trace (e.g. for large downloads)
+
 	// Tests swap these out to control jitter and capture notices; New defaults them to rand.Float64 and stderr
 	random      func() float64
 	printNotice func(string)
@@ -68,6 +70,7 @@ var (
 		ConnectTimeout:        10 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: 30 * time.Second,
+		OmitTraceBody:         true,
 	}
 )
 
@@ -76,7 +79,7 @@ func New(cfg Config) *http.Client {
 
 	client := &retryablehttp.Client{
 		HTTPClient: &http.Client{
-			Transport:     cfg.transport(),
+			Transport:     &traceTransport{next: cfg.transport(), omitBody: cfg.OmitTraceBody},
 			Timeout:       cfg.AttemptTimeout,
 			CheckRedirect: cfg.CheckRedirect,
 		},

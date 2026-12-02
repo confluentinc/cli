@@ -9,9 +9,8 @@ import (
 	"github.com/confluentinc/cli/v4/pkg/errors"
 )
 
-func newConnectArtifactClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *camv1.APIClient {
+func newConnectArtifactClient(httpClient *http.Client, url, userAgent string) *camv1.APIClient {
 	cfg := camv1.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = camv1.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent
