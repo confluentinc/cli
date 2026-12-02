@@ -76,7 +76,7 @@ func New(cfg Config) *http.Client {
 
 	client := &retryablehttp.Client{
 		HTTPClient: &http.Client{
-			Transport:     cfg.transport(),
+			Transport:     &traceTransport{next: cfg.transport()},
 			Timeout:       cfg.AttemptTimeout,
 			CheckRedirect: cfg.CheckRedirect,
 		},
