@@ -44,10 +44,10 @@ func (c *command) newClusterDescribeCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "describe",
 		Short: "Describe the Schema Registry cluster for this environment.",
-		Long:"Describe the Schema Registry cluster for this environment.\n\n" +
+		Long: "Describe the Schema Registry cluster for this environment.\n\n" +
 			"Endpoint URL: The public endpoint for Schema Registry.\n\n" +
 			"Private Endpoint URL: Deprecated. Use Private Regional Endpoint URLs instead.\n\n" +
-			"Private Regional Endpoint URLs: A map of private endpoints. Each key is a cloud region, such as \"us-west-2\". To also see the endpoint for each Confluent Cloud network, use \"confluent schema-registry endpoint list\".\n\n" +
+			"Private Regional Endpoint URLs: A map of private endpoints. Each key is a cloud region, such as \"us-west-2\". To also see the endpoint for each Confluent Cloud network, use `confluent schema-registry endpoint list`.\n\n" +
 			"Catalog Endpoint URL: The endpoint for catalog requests.",
 		Args:        cobra.NoArgs,
 		RunE:        c.clusterDescribe,

@@ -25,7 +25,7 @@ func (c *command) newEndpointsList() *cobra.Command {
 		Long: "List all Schema Registry endpoints for the current environment.\n\n" +
 			"Public Endpoint URL: The public endpoint for Schema Registry.\n\n" +
 			"Private Endpoint URL: Deprecated. Use Private Regional Endpoint URLs instead.\n\n" +
-			"Private Regional Endpoint URLs: A map of private endpoints. A key that is a cloud region, such as \"us-west-2\", maps to the private network endpoint for that region. A key that is a network ID maps to the endpoint for that Confluent Cloud network. To list network IDs, use \"confluent network list\".\n\n" +
+			"Private Regional Endpoint URLs: A map of private endpoints. A key that is a cloud region, such as \"us-west-2\", maps to the private network endpoint for that region. A key that is a network ID maps to the endpoint for that Confluent Cloud network. To list network IDs, use `confluent network list`.\n\n" +
 			"Catalog Endpoint URL: The endpoint for catalog requests.",
 		Args:  cobra.NoArgs,
 		RunE:  c.endpointList,
