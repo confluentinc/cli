@@ -298,6 +298,30 @@ func (c *Client) ListNotificationsUserNotifications(read *bool, severity []strin
 	return list, nil
 }
 
+func (c *Client) ListNotificationsUserNotificationsUpTo(limit int, read *bool, severity []string, include string, resourceType []string, resourceCrn []string, search string, timeRange string, sort []string) ([]notificationsv1.NotificationsV1UserNotification, error) {
+	var list []notificationsv1.NotificationsV1UserNotification
+
+	done := false
+	pageToken := ""
+	for !done && len(list) < limit {
+		page, httpResp, err := c.executeListNotificationsUserNotifications(read, severity, include, resourceType, resourceCrn, search, timeRange, sort, pageToken)
+		if err != nil {
+			return nil, errors.CatchCCloudV2Error(err, httpResp)
+		}
+		list = append(list, page.GetData()...)
+
+		pageToken, done, err = extractNextPageToken(page.GetMetadata().Next)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if len(list) > limit {
+		list = list[:limit]
+	}
+	return list, nil
+}
+
 func (c *Client) executeListNotificationsUserNotifications(read *bool, severity []string, include string, resourceType []string, resourceCrn []string, search string, timeRange string, sort []string, pageToken string) (notificationsv1.NotificationsV1UserNotificationList, *http.Response, error) {
 	req := c.NotificationsClient.UserNotificationsNotificationsV1Api.
 		ListNotificationsV1UserNotifications(c.notificationsApiContext()).
