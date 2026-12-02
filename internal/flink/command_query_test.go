@@ -450,7 +450,7 @@ func (f fakeJwtValidator) Validate(*cliconfig.Context) error {
 
 func TestRefreshGatewayToken(t *testing.T) {
 	t.Run("valid token is left alone", func(t *testing.T) {
-		client := ccloudv2.NewFlinkGatewayClient("http://unused.invalid", "test", false, "still-valid")
+		client := ccloudv2.NewFlinkGatewayClient("http://unused.invalid", "test", "still-valid")
 		c := newTestCommand(newTestContext("http://unused.invalid", "still-valid"))
 
 		refresh := c.refreshGatewayToken(client, fakeJwtValidator{err: nil})
@@ -467,7 +467,7 @@ func TestRefreshGatewayToken(t *testing.T) {
 		}))
 		defer server.Close()
 
-		client := ccloudv2.NewFlinkGatewayClient("http://unused.invalid", "test", false, "expired")
+		client := ccloudv2.NewFlinkGatewayClient("http://unused.invalid", "test", "expired")
 		c := newTestCommand(newTestContext(server.URL, "old-cloud-token"))
 
 		refresh := c.refreshGatewayToken(client, fakeJwtValidator{err: errors.New("expired")})
@@ -482,7 +482,7 @@ func TestRefreshGatewayToken(t *testing.T) {
 		}))
 		defer server.Close()
 
-		client := ccloudv2.NewFlinkGatewayClient("http://unused.invalid", "test", false, "expired")
+		client := ccloudv2.NewFlinkGatewayClient("http://unused.invalid", "test", "expired")
 		c := newTestCommand(newTestContext(server.URL, "old-cloud-token"))
 
 		refresh := c.refreshGatewayToken(client, fakeJwtValidator{err: errors.New("expired")})
@@ -593,7 +593,7 @@ func TestStopStatement(t *testing.T) {
 		server := httptest.NewServer(testserver.NewFlinkGatewayRouter(t))
 		defer server.Close()
 
-		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", false, "token")
+		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", "token")
 		c := newTestCommand(newTestContext(server.URL, "token"))
 
 		out := captureStderr(t, func() {
@@ -606,7 +606,7 @@ func TestStopStatement(t *testing.T) {
 		server := httptest.NewServer(testserver.NewFlinkGatewayRouter(t))
 		defer server.Close()
 
-		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", false, "token")
+		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", "token")
 		c := newTestCommand(newTestContext(server.URL, "token"))
 
 		var ok bool
@@ -627,7 +627,7 @@ func TestStopStatement(t *testing.T) {
 		}))
 		defer server.Close()
 
-		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", false, "token")
+		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", "token")
 		c := newTestCommand(newTestContext(server.URL, "token"))
 
 		out := captureStderr(t, func() {
@@ -647,7 +647,7 @@ func TestStopStatement(t *testing.T) {
 		}))
 		defer server.Close()
 
-		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", false, "token")
+		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", "token")
 		c := newTestCommand(newTestContext(server.URL, "token"))
 
 		out := captureStderr(t, func() {
@@ -690,7 +690,7 @@ func TestHandleQueryError(t *testing.T) {
 		server := httptest.NewServer(testserver.NewFlinkGatewayRouter(t))
 		defer server.Close()
 
-		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", false, "token")
+		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", "token")
 		c := newTestCommand(newTestContext(server.URL, "token"))
 
 		settled := false
@@ -717,7 +717,7 @@ func TestHandleQueryError(t *testing.T) {
 		}))
 		defer server.Close()
 
-		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", false, "token")
+		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", "token")
 		c := newTestCommand(newTestContext(server.URL, "token"))
 
 		settled := false
@@ -794,7 +794,7 @@ func TestHandleQueryError(t *testing.T) {
 		server := httptest.NewServer(testserver.NewFlinkGatewayRouter(t))
 		defer server.Close()
 
-		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", false, "token")
+		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", "token")
 		c := newTestCommand(newTestContext(server.URL, "token"))
 
 		cmd := &cobra.Command{}
@@ -817,7 +817,7 @@ func TestHandleQueryError(t *testing.T) {
 		server := httptest.NewServer(testserver.NewFlinkGatewayRouter(t))
 		defer server.Close()
 
-		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", false, "token")
+		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", "token")
 		c := newTestCommand(newTestContext(server.URL, "token"))
 
 		settled := false
@@ -835,7 +835,7 @@ func TestHandleQueryError(t *testing.T) {
 		httpServer := httptest.NewServer(server)
 		defer httpServer.Close()
 
-		client := ccloudv2.NewFlinkGatewayClient(httpServer.URL, "test", false, "token")
+		client := ccloudv2.NewFlinkGatewayClient(httpServer.URL, "test", "token")
 		c := newTestCommand(newTestContext(httpServer.URL, "token"))
 
 		settled := false

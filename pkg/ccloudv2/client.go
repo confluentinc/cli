@@ -92,7 +92,7 @@ type Client struct {
 	// cli-tfgen:cli-client-fields — DO NOT REMOVE (verified by TestCliTfgenMarkers)
 }
 
-func NewClient(cfg *config.Config, unsafeTrace bool) *Client {
+func NewClient(cfg *config.Config) *Client {
 	httpClient := httpclient.New(httpclient.Default)
 
 	url := getServerUrl(cfg.Context().GetPlatformServer())

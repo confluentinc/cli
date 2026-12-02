@@ -8,7 +8,8 @@ import (
 )
 
 type traceTransport struct {
-	next http.RoundTripper
+	next     http.RoundTripper
+	omitBody bool
 }
 
 func (t *traceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -20,7 +21,7 @@ func (t *traceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	resp, err := t.next.RoundTrip(req)
 	if err == nil {
-		if dump, derr := httputil.DumpResponse(resp, true); derr == nil {
+		if dump, derr := httputil.DumpResponse(resp, !t.omitBody); derr == nil {
 			plog.CliLogger.UnsafeTrace(string(dump))
 		}
 	}

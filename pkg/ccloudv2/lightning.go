@@ -42,7 +42,7 @@ type LightningClient struct {
 	queryTimeout time.Duration
 }
 
-func NewLightningClient(url, userAgent string, unsafeTrace bool, authToken string) *LightningClient {
+func NewLightningClient(url, userAgent string, authToken string) *LightningClient {
 	cfg := rtcesqlv1.NewConfiguration()
 	cfg.DefaultHeader = map[string]string{lightningSyncOnlyHeader: "true"}
 	cfg.HTTPClient = httpclient.New(newLightningHttpConfig())
