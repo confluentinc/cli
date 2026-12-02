@@ -1,5 +1,13 @@
 Describe the Schema Registry cluster for this environment.
 
+Endpoint URL: The public URL for Schema Registry.
+
+Private Endpoint URL: Deprecated. Use Private Regional Endpoint URLs instead.
+
+Private Regional Endpoint URLs: A map of private URLs. Each key is a cloud region, such as "us-west-2". To also see the URL for each Confluent Cloud network, use `confluent schema-registry endpoint list`.
+
+Catalog Endpoint URL: The URL for catalog requests.
+
 Usage:
   confluent schema-registry cluster describe [flags]
 
