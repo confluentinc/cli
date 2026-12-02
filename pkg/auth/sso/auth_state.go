@@ -12,7 +12,6 @@ import (
 
 	"github.com/confluentinc/cli/v4/pkg/errors"
 	"github.com/confluentinc/cli/v4/pkg/httpclient"
-	"github.com/confluentinc/cli/v4/pkg/log"
 )
 
 var (
@@ -183,7 +182,6 @@ func (s *authState) saveOAuthTokenResponse(data map[string]any) error {
 
 func (s *authState) getOAuthTokenResponse(payload *strings.Reader) (map[string]any, error) {
 	url := s.SSOProviderHost + "/token"
-	log.CliLogger.Debugf("OAuth token request URL: %s", url)
 	req, err := http.NewRequest(http.MethodPost, url, payload)
 	if err != nil {
 		return nil, fmt.Errorf("failed to construct oauth token re, errquest: %w", err)
