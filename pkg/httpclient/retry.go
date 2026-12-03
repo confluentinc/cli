@@ -39,6 +39,9 @@ func (cfg Config) checkRetry(ctx context.Context, resp *http.Response, err error
 
 	retryAfter, hasRetryAfter := parseRetryAfter(resp)
 	if hasRetryAfter && retryAfter > cfg.RetryWaitMax {
+		if st != nil {
+			st.retryAfterTooLong = true
+		}
 		return false, nil
 	}
 
