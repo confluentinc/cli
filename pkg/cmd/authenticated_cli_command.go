@@ -282,7 +282,12 @@ func (c *AuthenticatedCLICommand) GetSchemaRegistryClient(cmd *cobra.Command) (*
 					if err != nil {
 						return nil, err
 					}
+					unsafeTrace, err := cmd.Flags().GetBool("unsafe-trace")
+					if err != nil {
+						return nil, err
+					}
 					configuration.HTTPClient = client
+					configuration.Debug = unsafeTrace
 				}
 			} else {
 				return nil, errors.NewErrorWithSuggestions(

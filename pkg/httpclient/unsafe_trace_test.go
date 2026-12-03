@@ -28,7 +28,17 @@ func TestNew_UnsafeTrace(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body bytes.Buffer
+				if _, err := body.ReadFrom(r.Body); err != nil {
+					t.Errorf("could not read the request body: %v", err)
+				}
+				if body.String() != sent {
+					t.Errorf("request body differs from what the client sent: got %q, want %q", body.String(), sent)
+				}
+				if r.Method != http.MethodPost {
+					t.Errorf("request method differs from what the client sent: got %q, want %q", r.Method, http.MethodPost)
+				}
 				_, _ = w.Write([]byte(returned))
 			}))
 			t.Cleanup(server.Close)
