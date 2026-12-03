@@ -5,6 +5,7 @@
 package live
 
 import (
+	"os"
 	"testing"
 )
 
@@ -14,8 +15,16 @@ func (s *CLILiveTestSuite) TestNotificationsResourceSubscriptionCRUDLive() {
 	state := s.setupTestContext(t)
 
 	// Variables
-	resource := "environment={{.resource_environment_id}}"
-	resourceType := "ENVIRONMENT"
+	liveTestEnvironmentId := os.Getenv("LIVE_TEST_ENVIRONMENT_ID")
+	if liveTestEnvironmentId == "" {
+		t.Skipf("%s must be set to run this live test (the environment that holds the Kafka cluster)", "LIVE_TEST_ENVIRONMENT_ID")
+	}
+	liveTestKafkaClusterId := os.Getenv("KAFKA_STANDARD_AWS_CLUSTER_ID")
+	if liveTestKafkaClusterId == "" {
+		t.Skipf("%s must be set to run this live test (the Kafka cluster to subscribe to)", "KAFKA_STANDARD_AWS_CLUSTER_ID")
+	}
+	resource := "environment=" + liveTestEnvironmentId + "/cloud-cluster=" + liveTestKafkaClusterId
+	resourceType := "CLUSTER"
 	integrations := "{{.integration_id}}"
 	updatedCurrentState := "DISABLED"
 	notificationType := "{{.notification_type_id}}"
@@ -27,12 +36,6 @@ func (s *CLILiveTestSuite) TestNotificationsResourceSubscriptionCRUDLive() {
 
 	// Prereq group 0
 	prereqSteps0 := []CLILiveTest{
-		{
-			Name:       "Look up an environment",
-			Args:       "environment list -o json",
-			CaptureID:  "resource_environment_id",
-			SkipIfNoID: true,
-		},
 		{
 			Name:       "Look up a notification type",
 			Args:       "notifications notification-type list --resource-type " + resourceType + " -o json",
