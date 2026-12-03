@@ -200,6 +200,7 @@ func Execute(cmd *cobra.Command, args []string, cfg *config.Config) error {
 func reportUsage(cfg *config.Config, u *usage.Usage) {
 	if cfg.IsCloudLogin() && !cfg.HasGovHostname() && u.Command != nil && *u.Command != "" {
 		u.CollectAgentDetect()
+		u.CollectRetries()
 		u.Report(ccloudv2.NewClient(cfg))
 	}
 }
