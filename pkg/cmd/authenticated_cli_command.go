@@ -82,18 +82,13 @@ func (c *AuthenticatedCLICommand) GetFlinkGatewayClient(computePoolOnly bool) (*
 			return nil, errors.NewErrorWithSuggestions("no cloud provider and region selected", "Select a cloud provider and region with `confluent flink region use` or `--cloud` and `--region`.")
 		}
 
-		unsafeTrace, err := c.Flags().GetBool("unsafe-trace")
-		if err != nil {
-			return nil, err
-		}
-
 		dataplaneToken, err := auth.GetDataplaneToken(c.Context)
 		if err != nil {
 			return nil, err
 		}
 
 		log.CliLogger.Debugf("The final url used for setting up Flink dataplane client is: %s\n", url)
-		c.flinkGatewayClient = ccloudv2.NewFlinkGatewayClient(url, c.Version.UserAgent, unsafeTrace, dataplaneToken)
+		c.flinkGatewayClient = ccloudv2.NewFlinkGatewayClient(url, c.Version.UserAgent, dataplaneToken)
 	}
 
 	return c.flinkGatewayClient, nil
@@ -165,11 +160,6 @@ func (c *AuthenticatedCLICommand) GetKafkaREST(cmd *cobra.Command) (*KafkaREST, 
 
 func (c *AuthenticatedCLICommand) GetMetricsClient() (*ccloudv2.MetricsClient, error) {
 	if c.metricsClient == nil {
-		unsafeTrace, err := c.Flags().GetBool("unsafe-trace")
-		if err != nil {
-			return nil, err
-		}
-
 		url := "https://api.telemetry.confluent.cloud"
 		if c.Config.IsTest {
 			url = testserver.TestV2CloudUrl.String()
@@ -180,7 +170,6 @@ func (c *AuthenticatedCLICommand) GetMetricsClient() (*ccloudv2.MetricsClient, e
 		}
 
 		configuration := metricsv2.NewConfiguration()
-		configuration.Debug = unsafeTrace
 		configuration.HTTPClient = httpclient.New(httpclient.Default)
 		configuration.Servers = metricsv2.ServerConfigurations{{URL: url}}
 		configuration.UserAgent = c.Config.Version.UserAgent
@@ -193,14 +182,8 @@ func (c *AuthenticatedCLICommand) GetMetricsClient() (*ccloudv2.MetricsClient, e
 
 func (c *AuthenticatedCLICommand) GetSchemaRegistryClient(cmd *cobra.Command) (*schemaregistry.Client, error) {
 	if c.schemaRegistryClient == nil {
-		unsafeTrace, err := cmd.Flags().GetBool("unsafe-trace")
-		if err != nil {
-			return nil, err
-		}
-
 		configuration := srsdk.NewConfiguration()
 		configuration.UserAgent = c.Config.Version.UserAgent
-		configuration.Debug = unsafeTrace
 		configuration.HTTPClient = httpclient.New(httpclient.Default)
 
 		schemaRegistryEndpoint, _ := cmd.Flags().GetString("schema-registry-endpoint")
@@ -299,7 +282,12 @@ func (c *AuthenticatedCLICommand) GetSchemaRegistryClient(cmd *cobra.Command) (*
 					if err != nil {
 						return nil, err
 					}
+					unsafeTrace, err := cmd.Flags().GetBool("unsafe-trace")
+					if err != nil {
+						return nil, err
+					}
 					configuration.HTTPClient = client
+					configuration.Debug = unsafeTrace
 				}
 			} else {
 				return nil, errors.NewErrorWithSuggestions(
@@ -441,10 +429,8 @@ func GetClientCertAndKeyPaths(cmd *cobra.Command) (string, string, error) {
 }
 
 func (c *AuthenticatedCLICommand) GetValidSchemaRegistryClusterEndpoint(cmd *cobra.Command, cluster srcmv3.SrcmV3Cluster) (string, error) {
-	unsafeTrace, _ := cmd.Flags().GetBool("unsafe-trace")
 	configuration := srsdk.NewConfiguration()
 	configuration.UserAgent = c.Config.Version.UserAgent
-	configuration.Debug = unsafeTrace
 
 	schemaRegistryApiKey, _ := cmd.Flags().GetString("schema-registry-api-key")
 	schemaRegistryApiSecret, _ := cmd.Flags().GetString("schema-registry-api-secret")

@@ -10,9 +10,8 @@ import (
 	"github.com/confluentinc/cli/v4/pkg/errors"
 )
 
-func newApiKeysClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *apikeysv2.APIClient {
+func newApiKeysClient(httpClient *http.Client, url, userAgent string) *apikeysv2.APIClient {
 	cfg := apikeysv2.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = apikeysv2.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

@@ -9,9 +9,8 @@ import (
 	"github.com/confluentinc/cli/v4/pkg/errors"
 )
 
-func newFlinkArtifactClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *flinkartifactv1.APIClient {
+func newFlinkArtifactClient(httpClient *http.Client, url, userAgent string) *flinkartifactv1.APIClient {
 	cfg := flinkartifactv1.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = flinkartifactv1.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent
