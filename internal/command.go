@@ -184,17 +184,30 @@ func Execute(cmd *cobra.Command, args []string, cfg *config.Config) error {
 	// Usage collection is a wrapper around Execute() instead of a post-run function so we can collect the error status.
 	u := usage.New(cfg.Version.Version)
 
-	if !cfg.IsTest && cfg.Version.IsReleased() {
+	collect := !cfg.IsTest && cfg.Version.IsReleased()
+	if collect {
 		cmd.PersistentPostRun = u.Collect
 	}
 
-	err := cmd.Execute()
+	executed, err := cmd.ExecuteC()
 	output.ErrPrint(cfg.EnableColor, errors.DisplaySuggestionsMessage(err))
+
+	if collect {
+		collectFailedCommand(u, executed)
+	}
 
 	u.Error = cliv1.PtrBool(err != nil)
 	reportUsage(cfg, u)
 
 	return err
+}
+
+// collectFailedCommand collects a command that failed, since Cobra skips PersistentPostRun when a command returns
+// an error. An unknown subcommand leaves executed at a parent that can't run, so nothing is collected for it.
+func collectFailedCommand(u *usage.Usage, executed *cobra.Command) {
+	if u.Command == nil && executed != nil && executed.Runnable() {
+		u.Collect(executed, nil)
+	}
 }
 
 func reportUsage(cfg *config.Config, u *usage.Usage) {

@@ -97,6 +97,20 @@ func TestRetries_RetryAfterTooLong(t *testing.T) {
 
 		require.Equal(t, Retries{Count: 1, RetryAfterTooLong: true, StatusCode: http.StatusTooManyRequests, Endpoint: "GET connect/v1/environments"}, TakeRetries())
 	})
+
+	t.Run("not counted when the client's policy wouldn't retry the response", func(t *testing.T) {
+		recordLocal(t)
+		server := longRetryAfterServer(t, http.StatusTooManyRequests)
+		cfg, _ := fastConfig(Default)
+		// Like the Unified Logging client, which never retries a 429
+		cfg.RetryStatus = func(resp *http.Response) bool { return resp.StatusCode >= http.StatusInternalServerError }
+
+		resp, err := do(t, New(cfg), http.MethodGet, server.URL+"/logs/v1/search", "")
+		require.NoError(t, err)
+		require.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
+
+		require.Equal(t, Retries{}, TakeRetries())
+	})
 }
 
 func TestRetries_NotRetried(t *testing.T) {
