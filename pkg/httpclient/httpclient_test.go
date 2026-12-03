@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -188,7 +189,11 @@ func TestNew_ConnectionErrors(t *testing.T) {
 	_, err = do(t, client, http.MethodPost, url, "{}")
 	require.Error(t, err)
 	require.False(t, errors.As(err, &retryErr), "a POST that never connected was wrapped in a RetryError instead of keeping its original error")
-	require.Contains(t, err.Error(), "connection refused")
+	if runtime.GOOS == "windows" {
+		require.Contains(t, err.Error(), "actively refused")
+	} else {
+		require.Contains(t, err.Error(), "connection refused")
+	}
 }
 
 func TestNew_AttemptTimeout(t *testing.T) {
