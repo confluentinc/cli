@@ -194,7 +194,7 @@ func Execute(cmd *cobra.Command, args []string, cfg *config.Config) error {
 	executed, err := cmd.ExecuteC()
 	output.ErrPrint(cfg.EnableColor, errors.DisplaySuggestionsMessage(err))
 
-	if collect {
+	if collect && err != nil {
 		collectFailedCommand(u, executed)
 	}
 
