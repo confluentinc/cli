@@ -67,6 +67,10 @@ const (
 	NoUrlEnvVarErrorMsg        = "no URL env var"
 	InvalidInputFormatErrorMsg = `"%s" is not of valid format for field "%s"`
 
+	NoDataplaneTokenErrorMsg                     = "access token exchange returned no data-plane token"
+	AccessTokenExchangeFailedErrorMsg            = "access token exchange failed with status %d"
+	AccessTokenExchangeFailedWithMessageErrorMsg = "access token exchange failed with status %d: %s"
+
 	// config package
 	UnableToReadConfigurationFileErrorMsg = `unable to read configuration file "%s": %w`
 	NoNameContextErrorMsg                 = "one of the existing contexts has no name"
