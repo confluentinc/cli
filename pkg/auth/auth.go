@@ -241,6 +241,9 @@ func GetDataplaneToken(ctx *config.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if res.Token == "" {
+		return "", errors.New(errors.NoDataplaneTokenErrorMsg)
+	}
 	return res.Token, nil
 }
 
@@ -258,10 +261,16 @@ func GetRegionalToken(ctx *config.Context) (string, error) {
 	return res.RegionalToken, nil
 }
 
+// accessTokensError is the body the platform returns with a non-2xx status.
+type accessTokensError struct {
+	Message string `json:"message"`
+}
+
 func getAccessTokens(ctx *config.Context) (*accessTokensResponse, error) {
 	endpoint := strings.TrimSuffix(ctx.GetPlatformServer(), "/") + "/api/access_tokens"
 
 	res := &accessTokensResponse{}
+	apiErr := &accessTokensError{}
 
 	client := httpclient.New(httpclient.Default) // Without its own client, sling would use http.DefaultClient
 
@@ -281,7 +290,18 @@ func getAccessTokens(ctx *config.Context) (*accessTokensResponse, error) {
 	// The exchange only issues tokens and creates nothing, so it's safe to retry like a GET
 	traced := utils.GetCloudTracedContext() // Adds Trace logs for TRACE and UNSAFE_TRACE levels
 	req = req.WithContext(httpclient.MarkReadOnly(traced))
-	if _, err = s.Do(req, res, nil); err != nil {
+	httpRes, err := s.Do(req, res, apiErr)
+
+	// sling returns no error for a non-2xx status, only for a body it cannot decode, so check
+	// the status explicitly. Check it before err: a proxy's HTML 502 fails to decode as JSON,
+	// and the status is more useful to report than the decode error.
+	if httpRes != nil && httpRes.StatusCode/100 != 2 {
+		if apiErr.Message != "" {
+			return nil, fmt.Errorf(errors.AccessTokenExchangeFailedWithMessageErrorMsg, httpRes.StatusCode, apiErr.Message)
+		}
+		return nil, fmt.Errorf(errors.AccessTokenExchangeFailedErrorMsg, httpRes.StatusCode)
+	}
+	if err != nil {
 		return nil, err
 	}
 
