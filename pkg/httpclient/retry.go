@@ -38,23 +38,33 @@ func (cfg Config) checkRetry(ctx context.Context, resp *http.Response, err error
 	}
 
 	retryAfter, hasRetryAfter := parseRetryAfter(resp)
-	if hasRetryAfter && retryAfter > cfg.RetryWaitMax {
+	retry := cfg.retryStatus(resp, idempotent, hasRetryAfter)
+	if retry && hasRetryAfter && retryAfter > cfg.RetryWaitMax {
+		// Only a response that would otherwise be retried counts as stopped by its Retry-After
+		if st != nil {
+			st.retryAfterTooLong = true
+		}
 		return false, nil
 	}
 
+	return retry, nil
+}
+
+// retryStatus applies RetryStatus if set, or else the default rules for which responses are retried.
+func (cfg Config) retryStatus(resp *http.Response, idempotent, hasRetryAfter bool) bool {
 	if cfg.RetryStatus != nil {
-		return cfg.RetryStatus(resp), nil
+		return cfg.RetryStatus(resp)
 	}
 
 	switch resp.StatusCode {
 	case http.StatusTooManyRequests:
-		return true, nil
+		return true
 	case http.StatusServiceUnavailable:
-		return hasRetryAfter || idempotent, nil
+		return hasRetryAfter || idempotent
 	case http.StatusRequestTimeout, http.StatusInternalServerError, http.StatusBadGateway, http.StatusGatewayTimeout:
-		return idempotent, nil
+		return idempotent
 	default:
-		return false, nil
+		return false
 	}
 }
 
