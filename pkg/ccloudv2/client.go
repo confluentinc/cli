@@ -30,6 +30,7 @@ import (
 	networkingipv1 "github.com/confluentinc/ccloud-sdk-go-v2/networking-ip/v1"
 	networkingprivatelinkv1 "github.com/confluentinc/ccloud-sdk-go-v2/networking-privatelink/v1"
 	networkingv1 "github.com/confluentinc/ccloud-sdk-go-v2/networking/v1"
+	notificationsv1 "github.com/confluentinc/ccloud-sdk-go-v2/notifications/v1"
 	orgv2 "github.com/confluentinc/ccloud-sdk-go-v2/org/v2"
 	pi "github.com/confluentinc/ccloud-sdk-go-v2/provider-integration/v1"
 	piv2 "github.com/confluentinc/ccloud-sdk-go-v2/provider-integration/v2"
@@ -79,6 +80,7 @@ type Client struct {
 	NetworkingGatewayClient      *networkinggatewayv1.APIClient
 	NetworkingIpClient           *networkingipv1.APIClient
 	NetworkingPrivateLinkClient  *networkingprivatelinkv1.APIClient
+	NotificationsClient          *notificationsv1.APIClient
 	OrgClient                    *orgv2.APIClient
 	ProviderIntegrationClient    *pi.APIClient
 	ProviderIntegrationV2Client  *piv2.APIClient
@@ -134,6 +136,7 @@ func NewClient(cfg *config.Config) *Client {
 		NetworkingGatewayClient:      newNetworkingGatewayClient(httpClient, url, userAgent),
 		NetworkingIpClient:           newNetworkingIpClient(httpClient, url, userAgent),
 		NetworkingPrivateLinkClient:  newNetworkingPrivateLinkClient(httpClient, url, userAgent),
+		NotificationsClient:          newNotificationsClient(httpClient, url, userAgent),
 		OrgClient:                    newOrgClient(httpClient, url, userAgent),
 		ProviderIntegrationClient:    newProviderIntegrationClient(httpClient, url, userAgent),
 		ProviderIntegrationV2Client:  newProviderIntegrationV2Client(httpClient, url, userAgent),
