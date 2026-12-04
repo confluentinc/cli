@@ -38,7 +38,7 @@ func (cfg Config) checkRetry(ctx context.Context, resp *http.Response, err error
 	}
 
 	retryAfter, hasRetryAfter := parseRetryAfter(resp)
-	retry := cfg.retryStatus(resp, idempotent, hasRetryAfter)
+	retry := cfg.evaluateRetryStatus(resp, idempotent, hasRetryAfter)
 	if retry && hasRetryAfter && retryAfter > cfg.RetryWaitMax {
 		// Only a response that would otherwise be retried counts as stopped by its Retry-After
 		if st != nil {
@@ -50,8 +50,8 @@ func (cfg Config) checkRetry(ctx context.Context, resp *http.Response, err error
 	return retry, nil
 }
 
-// retryStatus applies RetryStatus if set, or else the default rules for which responses are retried.
-func (cfg Config) retryStatus(resp *http.Response, idempotent, hasRetryAfter bool) bool {
+// evaluateRetryStatus applies RetryStatus if set, or else the default rules for which responses are retried.
+func (cfg Config) evaluateRetryStatus(resp *http.Response, idempotent, hasRetryAfter bool) bool {
 	if cfg.RetryStatus != nil {
 		return cfg.RetryStatus(resp)
 	}
