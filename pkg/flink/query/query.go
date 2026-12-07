@@ -180,7 +180,13 @@ func await(ctx context.Context, opts Options, statementName string) (flinkgatewa
 }
 
 // drain pulls pages until the gateway omits the next-page token — the authoritative
-// "no more rows" signal; checking phase instead caused a real false-positive.
+// "no more rows" signal; relying on phase alone caused a real false-positive.
+//
+// The one exception is a page with no rows that still carries a token. A FAILED,
+// STOPPED or DELETING statement can keep handing those out forever, so drain
+// re-reads the statement on each one and returns once the phase says nothing more
+// is coming. The caller then reports the phase (see phaseError) instead of the
+// query polling until --timeout. [SQL-5632]
 func drain(ctx context.Context, opts Options, statementName string, schema flinkgatewayv1.SqlV1ResultSchema, result *Result) error {
 	pageToken := ""
 	backoff := initialBackoff
@@ -193,6 +199,13 @@ func drain(ctx context.Context, opts Options, statementName string, schema flink
 		pageRows, nextPageToken, err := fetchPage(ctx, opts, statementName, schema, pageToken)
 		if err != nil {
 			return err
+		}
+
+		if len(pageRows) == 0 && nextPageToken != "" {
+			refreshStatement(ctx, opts, statementName, result)
+			if endsWithoutMoreResults(types.PHASE(result.Statement.Status.Phase)) {
+				return nil
+			}
 		}
 
 		pageRows, truncated := capToMaxRows(opts, result.RowCount, pageRows)
@@ -302,6 +315,17 @@ func refreshStatement(ctx context.Context, opts Options, statementName string, r
 func IsTerminal(phase types.PHASE) bool {
 	switch phase {
 	case types.COMPLETED, types.FAILED, types.STOPPED, types.DELETING:
+		return true
+	}
+	return false
+}
+
+// endsWithoutMoreResults reports whether phase means no more rows are coming.
+// COMPLETED is excluded on purpose: it can still have unread pages. Keep in sync
+// with phaseError.
+func endsWithoutMoreResults(phase types.PHASE) bool {
+	switch phase {
+	case types.FAILED, types.STOPPED, types.DELETING:
 		return true
 	}
 	return false
