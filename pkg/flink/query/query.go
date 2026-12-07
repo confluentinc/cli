@@ -180,7 +180,13 @@ func await(ctx context.Context, opts Options, statementName string) (flinkgatewa
 }
 
 // drain pulls pages until the gateway omits the next-page token — the authoritative
-// "no more rows" signal; checking phase instead caused a real false-positive.
+// "no more rows" signal; relying on phase alone caused a real false-positive.
+//
+// The one exception is a page with no rows that still carries a token. A FAILED,
+// STOPPED or DELETING statement can keep handing those out forever, so drain
+// re-reads the statement on each one and returns once the phase says nothing more
+// is coming. The caller then reports the phase (see phaseError) instead of the
+// query polling until --timeout. [SQL-5632]
 func drain(ctx context.Context, opts Options, statementName string, schema flinkgatewayv1.SqlV1ResultSchema, result *Result) error {
 	pageToken := ""
 	backoff := initialBackoff
@@ -193,6 +199,13 @@ func drain(ctx context.Context, opts Options, statementName string, schema flink
 		pageRows, nextPageToken, err := fetchPage(ctx, opts, statementName, schema, pageToken)
 		if err != nil {
 			return err
+		}
+
+		if len(pageRows) == 0 && nextPageToken != "" {
+			refreshStatement(ctx, opts, statementName, result)
+			if EndedEarly(types.PHASE(result.Statement.Status.Phase)) {
+				return nil
+			}
 		}
 
 		pageRows, truncated := capToMaxRows(opts, result.RowCount, pageRows)
@@ -305,6 +318,14 @@ func IsTerminal(phase types.PHASE) bool {
 		return true
 	}
 	return false
+}
+
+// EndedEarly reports whether phase is terminal but not COMPLETED: the statement
+// was cut short (it FAILED, or was STOPPED or DELETED), so no more rows are coming.
+// COMPLETED is excluded because it can still have unread pages. These are exactly
+// the phases phaseError turns into an error.
+func EndedEarly(phase types.PHASE) bool {
+	return IsTerminal(phase) && phase != types.COMPLETED
 }
 
 func sleepContext(ctx context.Context, duration time.Duration) error {
