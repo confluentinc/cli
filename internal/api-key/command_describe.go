@@ -19,7 +19,7 @@ type out struct {
 	ResourceType string `human:"Resource Type" serialized:"resource_type"`
 	Resource     string `human:"Resource" serialized:"resource"`
 	Created      string `human:"Created" serialized:"created"`
-	Expiration   string `human:"Expiration" serialized:"expiration,omitempty"`
+	ExpiresAt    string `human:"Expires At" serialized:"expires_at,omitempty"`
 }
 
 func (c *command) newDescribeCommand() *cobra.Command {
@@ -79,7 +79,7 @@ func (c *command) describe(cmd *cobra.Command, args []string) error {
 		ResourceType: getResourceType(resource),
 		Resource:     getResourceId(resource.GetId()),
 		Created:      apiKey.Metadata.GetCreatedAt().Format(time.RFC3339),
-		Expiration:   apiKey.Spec.GetExpiresAt(),
+		ExpiresAt:    apiKey.Spec.GetExpiresAt(),
 	})
 	return list.Print()
 }

@@ -16,7 +16,7 @@
     "resource_type": "kafka",
     "resource": "lkc-bob",
     "created": "1999-02-24T00:00:00Z",
-    "expiration": "2020-01-01"
+    "expires_at": "2020-01-01"
   },
   {
     "key": "MYKEY1",

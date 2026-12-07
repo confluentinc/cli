@@ -496,7 +496,7 @@ func (c *command) getUnconfiguredApiKeyError(cluster *config.KafkaClusterConfig,
 		return errors.CatchCCloudV2Error(err, httpResp)
 	}
 	// check if the key is for the right cluster
-	if key.Spec.Resource.Get().GetId() != cluster.ID {
+	if key.GetSpec().Resource.Get().GetId() != cluster.ID {
 		return errors.NewErrorWithSuggestions(
 			fmt.Sprintf(errors.InvalidApiKeyErrorMsg, kafkaApiKey, cluster.ID),
 			fmt.Sprintf(errors.InvalidApiKeySuggestions, cluster.ID),

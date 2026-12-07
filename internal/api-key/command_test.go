@@ -28,49 +28,49 @@ func TestGetResourceType(t *testing.T) {
 
 func newCreateFlagsCommand() *cobra.Command {
 	cmd := &cobra.Command{}
-	cmd.Flags().String("expiration", "", "")
+	cmd.Flags().String("expires-at", "", "")
 	cmd.Flags().String("service-account", "", "")
 	cmd.Flags().String("cloud", "", "")
 	cmd.Flags().String("region", "", "")
 	return cmd
 }
 
-func TestGetExpiration(t *testing.T) {
+func TestGetExpiresAt(t *testing.T) {
 	cmd := newCreateFlagsCommand()
 
-	expiration, err := getExpiration(cmd)
+	expiresAt, err := getExpiresAt(cmd)
 	require.NoError(t, err)
-	require.Empty(t, expiration)
+	require.Empty(t, expiresAt)
 
-	require.NoError(t, cmd.Flags().Set("expiration", "2026-12-31"))
-	expiration, err = getExpiration(cmd)
+	require.NoError(t, cmd.Flags().Set("expires-at", "2026-12-31"))
+	expiresAt, err = getExpiresAt(cmd)
 	require.NoError(t, err)
-	require.Equal(t, "2026-12-31", expiration)
+	require.Equal(t, "2026-12-31", expiresAt)
 
-	require.NoError(t, cmd.Flags().Set("expiration", "12/31/2026"))
-	_, err = getExpiration(cmd)
+	require.NoError(t, cmd.Flags().Set("expires-at", "12/31/2026"))
+	_, err = getExpiresAt(cmd)
 	require.EqualError(t, err, `invalid expiration date "12/31/2026"`)
 
 	// An explicitly empty value (e.g. an unset shell variable) is rejected, not treated as "never expires".
-	require.NoError(t, cmd.Flags().Set("expiration", ""))
-	_, err = getExpiration(cmd)
+	require.NoError(t, cmd.Flags().Set("expires-at", ""))
+	_, err = getExpiresAt(cmd)
 	require.EqualError(t, err, `invalid expiration date ""`)
 
-	_, err = getExpiration(&cobra.Command{})
+	_, err = getExpiresAt(&cobra.Command{})
 	require.Error(t, err)
 }
 
-func TestGetOwner(t *testing.T) {
+func TestGetPrincipal(t *testing.T) {
 	c := &command{AuthenticatedCLICommand: &pcmd.AuthenticatedCLICommand{Context: &config.Context{}}}
 
 	cmd := newCreateFlagsCommand()
 	require.NoError(t, cmd.Flags().Set("service-account", "sa-123456"))
-	serviceAccount, ownerId, err := c.getOwner(cmd)
+	serviceAccount, principalId, err := c.getPrincipal(cmd)
 	require.NoError(t, err)
 	require.Equal(t, "sa-123456", serviceAccount)
-	require.Equal(t, "sa-123456", ownerId)
+	require.Equal(t, "sa-123456", principalId)
 
-	_, _, err = c.getOwner(&cobra.Command{})
+	_, _, err = c.getPrincipal(&cobra.Command{})
 	require.Error(t, err)
 }
 

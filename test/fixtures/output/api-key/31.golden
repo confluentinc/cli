@@ -1,4 +1,4 @@
-  Current |  Key   | Description |  Owner  |   Owner Email    |  Resource Type  |   Resource   |       Created        | Expiration  
+  Current |  Key   | Description |  Owner  |   Owner Email    |  Resource Type  |   Resource   |       Created        | Expires At  
 ----------+--------+-------------+---------+------------------+-----------------+--------------+----------------------+-------------
           | MYKEY3 |             | u-44ddd | mhe@confluent.io | kafka           | lkc-bob      | 1999-02-24T00:00:00Z |             
           | MYKEY4 | my-cool-app | u-44ddd | mhe@confluent.io | kafka           | lkc-cool1    | 1999-02-24T00:00:00Z |             

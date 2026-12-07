@@ -3,5 +3,5 @@ Save the API key and secret. The secret is not retrievable later.
 +------------+------------+
 | API Key    | MYKEY21    |
 | API Secret | MYSECRET21 |
-| Expiration | 2027-01-31 |
+| Expires At | 2027-01-31 |
 +------------+------------+

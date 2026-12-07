@@ -25,7 +25,7 @@
     "resource_type": "kafka",
     "resource": "lkc-abc",
     "created": "1999-02-24T00:00:00Z",
-    "expiration": "2099-12-31"
+    "expires_at": "2099-12-31"
   },
   {
     "key": "MYKEY3",

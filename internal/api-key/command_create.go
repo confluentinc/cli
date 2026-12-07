@@ -20,9 +20,9 @@ import (
 type createOut struct {
 	ApiKey    string `human:"API Key" serialized:"api_key"`
 	ApiSecret string `human:"API Secret" serialized:"api_secret"`
-	// Expiration is what the server returned, so it also shows a default the server applied (an
-	// organization's maximum expiration when --expiration was omitted).
-	Expiration string `human:"Expiration,omitempty" serialized:"expiration,omitempty"`
+	// ExpiresAt is what the server returned, so it also shows a default the server applied (an
+	// organization's maximum expiration when --expires-at was omitted).
+	ExpiresAt string `human:"Expires At,omitempty" serialized:"expires_at,omitempty"`
 }
 
 func (c *command) newCreateCommand() *cobra.Command {
@@ -70,7 +70,7 @@ func (c *command) newCreateCommand() *cobra.Command {
 
 	c.addResourceFlag(cmd, false)
 	cmd.Flags().String("description", "", "Description of API key.")
-	cmd.Flags().String("expiration", "", `Expiration date of the API key, in UTC (for example, "2026-12-31"). The key remains valid through the end of this date. If not specified, the key never expires, unless your organization sets a maximum expiration, in which case the key expires at that maximum.`)
+	cmd.Flags().String("expires-at", "", `Date the API key expires, in UTC (for example, "2026-12-31").`)
 	pcmd.AddCloudFlag(cmd)
 	pcmd.AddRegionFlagFlink(cmd, c.AuthenticatedCLICommand)
 	cmd.Flags().Bool("use", false, "Use the created API key for the provided resource.")
@@ -93,12 +93,12 @@ func (c *command) create(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	expiration, err := getExpiration(cmd)
+	expiresAt, err := getExpiresAt(cmd)
 	if err != nil {
 		return err
 	}
 
-	serviceAccount, ownerId, err := c.getOwner(cmd)
+	serviceAccount, principalId, err := c.getPrincipal(cmd)
 	if err != nil {
 		return err
 	}
@@ -115,11 +115,11 @@ func (c *command) create(cmd *cobra.Command, _ []string) error {
 
 	key := apikeysv2.IamV2ApiKey{Spec: &apikeysv2.IamV2ApiKeySpec{
 		Description: apikeysv2.PtrString(description),
-		Owner:       &apikeysv2.TypedGlobalObjectReference{Id: ownerId},
+		Owner:       &apikeysv2.TypedGlobalObjectReference{Id: principalId},
 		Resource:    *apikeysv2.NewNullableTypedEnvScopedObjectReference(resourceRef),
 	}}
-	if expiration != "" {
-		key.Spec.ExpiresAt = apikeysv2.PtrString(expiration)
+	if expiresAt != "" {
+		key.Spec.ExpiresAt = apikeysv2.PtrString(expiresAt)
 	}
 
 	v2Key, httpResp, err := c.V2Client.CreateApiKey(key)
@@ -139,9 +139,9 @@ func (c *command) create(cmd *cobra.Command, _ []string) error {
 
 	table := output.NewTable(cmd)
 	table.Add(&createOut{
-		ApiKey:     userKey.Key,
-		ApiSecret:  userKey.Secret,
-		Expiration: v2Key.Spec.GetExpiresAt(),
+		ApiKey:    userKey.Key,
+		ApiSecret: userKey.Secret,
+		ExpiresAt: v2Key.Spec.GetExpiresAt(),
 	})
 	if err := table.Print(); err != nil {
 		return err
@@ -162,31 +162,34 @@ func (c *command) create(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-// getExpiration returns the --expiration date, or "" when the flag is omitted (the key never expires, or gets
-// the organization's maximum expiration if it has set one).
-// An explicitly empty value (e.g. --expiration "$UNSET_VAR") is rejected like any other invalid date,
-// rather than silently creating a key that never expires; this matches the API, which rejects an empty
-// expires_at.
-func getExpiration(cmd *cobra.Command) (string, error) {
-	expiration, err := cmd.Flags().GetString("expiration")
+// getExpiresAt returns the --expires-at date (YYYY-MM-DD, in UTC), or "" when the flag is omitted.
+//
+// The key remains valid through the end of that date. When the flag is omitted, no expiration is sent and the
+// server decides: the key never expires, unless the organization sets a maximum API key expiration, in which
+// case the key expires at that maximum (create prints the date the server applied).
+//
+// An explicitly empty value (e.g. --expires-at "$UNSET_VAR") is rejected like any other invalid date, rather
+// than silently creating a key that never expires; this matches the API, which rejects an empty expires_at.
+func getExpiresAt(cmd *cobra.Command) (string, error) {
+	expiresAt, err := cmd.Flags().GetString("expires-at")
 	if err != nil {
 		return "", err
 	}
-	if !cmd.Flags().Changed("expiration") {
+	if !cmd.Flags().Changed("expires-at") {
 		return "", nil
 	}
-	if _, err := time.Parse("2006-01-02", expiration); err != nil {
+	if _, err := time.Parse("2006-01-02", expiresAt); err != nil {
 		return "", errors.NewErrorWithSuggestions(
-			fmt.Sprintf(`invalid expiration date "%s"`, expiration),
-			`Specify the expiration date in UTC (for example, "2026-12-31"), or omit --expiration to use the default: no expiration, or your organization's maximum expiration if it sets one.`,
+			fmt.Sprintf(`invalid expiration date "%s"`, expiresAt),
+			"Specify the expiration date in UTC (for example, \"2026-12-31\"), or omit `--expires-at` to use the default: no expiration, or your organization's maximum expiration if it sets one.",
 		)
 	}
-	return expiration, nil
+	return expiresAt, nil
 }
 
-// getOwner returns the service account (from the flag or the current context, possibly empty) and the resolved
-// owner ID, which falls back to the current user when no service account is set.
-func (c *command) getOwner(cmd *cobra.Command) (string, string, error) {
+// getPrincipal returns the service account (from the flag or the current context, possibly empty) and the
+// principal ID that will own the key, which falls back to the current user when no service account is set.
+func (c *command) getPrincipal(cmd *cobra.Command) (string, string, error) {
 	serviceAccount, err := cmd.Flags().GetString("service-account")
 	if err != nil {
 		return "", "", err

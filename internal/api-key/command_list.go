@@ -135,7 +135,7 @@ func (c *command) list(cmd *cobra.Command, _ []string) error {
 			ResourceType: getResourceType(resource),
 			Resource:     getResourceId(resource.GetId()),
 			Created:      apiKey.Metadata.GetCreatedAt().Format(time.RFC3339),
-			Expiration:   apiKey.Spec.GetExpiresAt(),
+			ExpiresAt:    apiKey.Spec.GetExpiresAt(),
 		})
 	}
 	return list.Print()
