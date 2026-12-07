@@ -242,6 +242,8 @@ func TestRunRetriesEmptyPagesThatStillCarryAToken(t *testing.T) {
 	gomock.InOrder(
 		client.EXPECT().GetStatement(testEnvironmentId, testStatementName, testOrganizationId).Return(running, nil),
 		client.EXPECT().GetStatementResults(testEnvironmentId, testStatementName, testOrganizationId, "").Return(page("5"), nil),
+		// The empty page triggers a phase check; RUNNING means keep polling.
+		client.EXPECT().GetStatement(testEnvironmentId, testStatementName, testOrganizationId).Return(running, nil),
 		client.EXPECT().GetStatementResults(testEnvironmentId, testStatementName, testOrganizationId, "5").
 			Return(page("", []any{"1"}), nil),
 		client.EXPECT().GetStatement(testEnvironmentId, testStatementName, testOrganizationId).Return(running, nil),
@@ -559,4 +561,91 @@ func TestRunRecoversFromTransientAwaitError(t *testing.T) {
 	result, err := Run(context.Background(), testOptions(client), testStatementName)
 	require.NoError(t, err)
 	require.Equal(t, [][]string{{"1"}}, rowValues(t, result))
+}
+
+// The statement is RUNNING when schema is read, then goes FAILED while the
+// results endpoint keeps returning empty pages that still carry a token. drain
+// never consults the phase, so it polls until the context deadline instead of
+// surfacing the failure.
+func TestRunStopsPollingWhenStatementFailsMidDrain(t *testing.T) {
+	client := mock.NewMockGatewayClientInterface(gomock.NewController(t))
+	running := statement("RUNNING", boundedTraits("id"))
+	failed := statement("FAILED", boundedTraits("id"))
+
+	getCalls := 0
+	client.EXPECT().GetStatement(testEnvironmentId, testStatementName, testOrganizationId).
+		DoAndReturn(func(string, string, string) (flinkgatewayv1.SqlV1Statement, error) {
+			getCalls++
+			if getCalls == 1 {
+				return running, nil
+			}
+			return failed, nil
+		}).AnyTimes()
+	client.EXPECT().GetStatementResults(testEnvironmentId, testStatementName, testOrganizationId, gomock.Any()).
+		Return(page("5"), nil).AnyTimes()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	opts := testOptions(client)
+	opts.sleep = func(ctx context.Context, d time.Duration) error { return sleepContext(ctx, time.Millisecond) }
+
+	result, err := Run(ctx, opts, testStatementName)
+	require.NotErrorIs(t, err, context.DeadlineExceeded, "kept polling a FAILED statement until the deadline")
+	require.NoError(t, err)
+	require.Equal(t, types.FAILED, result.Phase())
+}
+
+// STOPPED and DELETING behave like FAILED: nothing more will arrive, so drain
+// returns and the caller reports the phase.
+func TestRunStopsPollingWhenStatementIsStoppedOrDeletedMidDrain(t *testing.T) {
+	for _, phase := range []string{"STOPPED", "DELETING"} {
+		t.Run(phase, func(t *testing.T) {
+			client := mock.NewMockGatewayClientInterface(gomock.NewController(t))
+			gomock.InOrder(
+				client.EXPECT().GetStatement(testEnvironmentId, testStatementName, testOrganizationId).Return(statement("RUNNING", boundedTraits("id")), nil),
+				client.EXPECT().GetStatementResults(testEnvironmentId, testStatementName, testOrganizationId, "").Return(page("5"), nil),
+				client.EXPECT().GetStatement(testEnvironmentId, testStatementName, testOrganizationId).Return(statement(phase, boundedTraits("id")), nil),
+			)
+
+			result, err := Run(context.Background(), testOptions(client), testStatementName)
+			require.NoError(t, err)
+			require.Equal(t, types.PHASE(phase), result.Phase())
+		})
+	}
+}
+
+// A COMPLETED statement can still have unread pages, so an empty tokened page
+// must not end the drain; only the token-less page does.
+func TestRunKeepsPollingEmptyPagesWhenStatementIsCompleted(t *testing.T) {
+	client := mock.NewMockGatewayClientInterface(gomock.NewController(t))
+	completed := statement("COMPLETED", boundedTraits("id"))
+	gomock.InOrder(
+		client.EXPECT().GetStatement(testEnvironmentId, testStatementName, testOrganizationId).Return(completed, nil),
+		client.EXPECT().GetStatementResults(testEnvironmentId, testStatementName, testOrganizationId, "").Return(page("5"), nil),
+		client.EXPECT().GetStatement(testEnvironmentId, testStatementName, testOrganizationId).Return(completed, nil),
+		client.EXPECT().GetStatementResults(testEnvironmentId, testStatementName, testOrganizationId, "5").Return(page("", []any{"1"}), nil),
+		client.EXPECT().GetStatement(testEnvironmentId, testStatementName, testOrganizationId).Return(completed, nil),
+	)
+
+	result, err := Run(context.Background(), testOptions(client), testStatementName)
+	require.NoError(t, err)
+	require.Equal(t, [][]string{{"1"}}, rowValues(t, result))
+}
+
+// A failed phase refresh is best-effort: drain keeps polling and
+// still notices the terminal phase on the next empty page.
+func TestRunKeepsPollingWhenMidDrainPhaseRefreshFails(t *testing.T) {
+	client := mock.NewMockGatewayClientInterface(gomock.NewController(t))
+	gomock.InOrder(
+		client.EXPECT().GetStatement(testEnvironmentId, testStatementName, testOrganizationId).Return(statement("RUNNING", boundedTraits("id")), nil),
+		client.EXPECT().GetStatementResults(testEnvironmentId, testStatementName, testOrganizationId, "").Return(page("5"), nil),
+		client.EXPECT().GetStatement(testEnvironmentId, testStatementName, testOrganizationId).Return(flinkgatewayv1.SqlV1Statement{}, errors.New("transient")),
+		client.EXPECT().GetStatementResults(testEnvironmentId, testStatementName, testOrganizationId, "5").Return(page("5"), nil),
+		client.EXPECT().GetStatement(testEnvironmentId, testStatementName, testOrganizationId).Return(statement("FAILED", boundedTraits("id")), nil),
+	)
+
+	result, err := Run(context.Background(), testOptions(client), testStatementName)
+	require.NoError(t, err)
+	require.Equal(t, types.FAILED, result.Phase())
 }
