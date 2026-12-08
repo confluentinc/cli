@@ -107,7 +107,23 @@ func (s *CLITestSuite) TestApiKey() {
 		{args: "api-key create --description yaml-output --resource lkc-other1 -o yaml", fixture: "api-key/46.golden"},
 
 		// create api-key and use for the resource
-		{args: "api-key create --description my-cool-app --resource lkc-cool1 --use", fixture: "api-key/60.golden"}, // MYKEY16
+		{
+			args: "api-key create --description my-cool-app --resource lkc-cool1 --use", fixture: "api-key/60.golden", // MYKEY16
+			wantFunc: func(t *testing.T) {
+				// --use stores the new key's secret for the cluster and makes it the cluster's active key.
+				cfg := config.New()
+				require.NoError(t, cfg.Load())
+				ctx := cfg.Context()
+				require.NotNil(t, ctx)
+				kcc := ctx.KafkaClusterContext.GetKafkaClusterConfig("lkc-cool1")
+				require.NotNil(t, kcc)
+				require.Equal(t, "MYKEY16", kcc.APIKey, "create --use should make the new key the cluster's active key")
+				require.NoError(t, kcc.DecryptAPIKeys())
+				pair := kcc.APIKeys["MYKEY16"]
+				require.NotNil(t, pair, "create --use should store the new key for the cluster")
+				require.Equal(t, "MYSECRET16", pair.Secret)
+			},
+		},
 
 		// create tableflow API key
 		{args: "api-key create --resource tableflow", fixture: "api-key/62.golden"}, // MYKEY17
@@ -202,7 +218,11 @@ func (s *CLITestSuite) TestApiKeyGlobal() {
 				require.NoError(t, cfg.Load())
 				ctx := cfg.Context()
 				require.NotNil(t, ctx)
-				require.NotEmpty(t, ctx.GetActiveGlobalAPIKey(), "create --use should set an active Global key")
+				require.Equal(t, "MYKEY24", ctx.GetActiveGlobalAPIKey(), "create --use should make the new key the active Global key")
+				require.NoError(t, ctx.DecryptGlobalAPIKeys())
+				pair := ctx.GlobalAPIKeys["MYKEY24"]
+				require.NotNil(t, pair, "create --use should store the new Global key")
+				require.Equal(t, "MYSECRET24", pair.Secret)
 			},
 		},
 	}
