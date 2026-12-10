@@ -13,9 +13,8 @@ import (
 
 // ===== API group client bootstrap =====
 
-func newUsmClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *usmv1.APIClient {
+func newUsmClient(httpClient *http.Client, url, userAgent string) *usmv1.APIClient {
 	cfg := usmv1.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = usmv1.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

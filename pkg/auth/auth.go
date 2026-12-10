@@ -2,7 +2,6 @@ package auth
 
 import (
 	"fmt"
-	"net/http/httputil"
 	"os"
 	"runtime"
 	"strings"
@@ -16,7 +15,6 @@ import (
 	"github.com/confluentinc/cli/v4/pkg/httpclient"
 	"github.com/confluentinc/cli/v4/pkg/jwt"
 	"github.com/confluentinc/cli/v4/pkg/keychain"
-	"github.com/confluentinc/cli/v4/pkg/log"
 	"github.com/confluentinc/cli/v4/pkg/secret"
 	"github.com/confluentinc/cli/v4/pkg/utils"
 )
@@ -271,12 +269,6 @@ func getAccessTokens(ctx *config.Context) (*accessTokensResponse, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	dump, err := httputil.DumpRequestOut(req, true)
-	if err != nil {
-		return nil, err
-	}
-	log.CliLogger.UnsafeTracef("%s\n", dump)
 
 	// The exchange only issues tokens and creates nothing, so it's safe to retry like a GET
 	traced := utils.GetCloudTracedContext() // Adds Trace logs for TRACE and UNSAFE_TRACE levels
