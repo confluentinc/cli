@@ -9,9 +9,8 @@ import (
 	"github.com/confluentinc/cli/v4/pkg/errors"
 )
 
-func newIamClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *iamv2.APIClient {
+func newIamClient(httpClient *http.Client, url, userAgent string) *iamv2.APIClient {
 	cfg := iamv2.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = iamv2.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent
