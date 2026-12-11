@@ -114,7 +114,8 @@ func (s *LiveTestState) All() map[string]string {
 // CLILiveTestSuite is the live integration test suite.
 type CLILiveTestSuite struct {
 	suite.Suite
-	binPath string
+	binPath         string
+	sharedLoginHome string
 }
 
 func TestLive(t *testing.T) {
@@ -142,14 +143,12 @@ func (s *CLILiveTestSuite) SetupSuite() {
 	s.binPath = filepath.Join(dir, bin)
 	_, err = os.Stat(s.binPath)
 	req.NoError(err, "CLI binary not found at %s — run 'make build-for-live-test' first", s.binPath)
+
+	s.setupSharedLogin()
 }
 
-// setupTestContext creates an isolated CLI config directory and authenticates.
+// setupTestContext creates an isolated CLI config directory holding a copy of the suite's shared config.
 // Each test gets its own HOME so tests can run concurrently without clobbering shared state.
-//
-// Authentication modes:
-//   - CLI_LIVE_TEST_CONFIG_DIR set: copies existing CLI config (pre-authenticated session)
-//   - Otherwise: logs in with CONFLUENT_CLOUD_EMAIL/CONFLUENT_CLOUD_PASSWORD
 func (s *CLILiveTestSuite) setupTestContext(t *testing.T) *LiveTestState {
 	t.Helper()
 
@@ -157,11 +156,25 @@ func (s *CLILiveTestSuite) setupTestContext(t *testing.T) *LiveTestState {
 	require.NoError(t, err)
 	t.Cleanup(func() { os.RemoveAll(homeDir) })
 
+	require.NoError(t, copyDir(filepath.Join(s.sharedLoginHome, ".confluent"), filepath.Join(homeDir, ".confluent")), "failed to copy the shared CLI session")
+
 	state := NewLiveTestState()
 	state.homeDir = homeDir
 
+	return state
+}
+
+// setupSharedLogin authenticates once per run, into a suite-level HOME that every test copies from.
+// Authentication modes:
+//   - CLI_LIVE_TEST_CONFIG_DIR set: copies existing CLI config (pre-authenticated session)
+//   - Otherwise: logs in with CONFLUENT_CLOUD_EMAIL/CONFLUENT_CLOUD_PASSWORD
+func (s *CLILiveTestSuite) setupSharedLogin() {
+	t := s.T()
+
+	homeDir := t.TempDir()
+	s.sharedLoginHome = homeDir
+
 	if configDir := os.Getenv("CLI_LIVE_TEST_CONFIG_DIR"); configDir != "" {
-		// Pre-authenticated mode: copy existing CLI config into isolated HOME
 		srcDir := configDir
 		if filepath.Base(srcDir) != ".confluent" {
 			srcDir = filepath.Join(srcDir, ".confluent")
@@ -173,8 +186,7 @@ func (s *CLILiveTestSuite) setupTestContext(t *testing.T) *LiveTestState {
 		output := s.runRawCommand(t, "environment list", []string{homeEnvVar(homeDir)}, "", 0)
 		require.NotContains(t, output, "not logged in",
 			"copied CLI config is not authenticated — check CLI_LIVE_TEST_CONFIG_DIR")
-
-		return state
+		return
 	}
 
 	email := requiredEnv(t, "CONFLUENT_CLOUD_EMAIL")
@@ -186,8 +198,6 @@ func (s *CLILiveTestSuite) setupTestContext(t *testing.T) *LiveTestState {
 		fmt.Sprintf("CONFLUENT_CLOUD_PASSWORD=%s", password),
 	}, "", 0)
 	require.Contains(t, output, "Logged in", "login failed: %s", output)
-
-	return state
 }
 
 // homeEnvVar returns the HOME (or USERPROFILE on Windows) env var assignment for the given dir.
