@@ -9,9 +9,8 @@ import (
 	"github.com/confluentinc/cli/v4/pkg/errors"
 )
 
-func newNetworkingPrivateLinkClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *networkingprivatelinkv1.APIClient {
+func newNetworkingPrivateLinkClient(httpClient *http.Client, url, userAgent string) *networkingprivatelinkv1.APIClient {
 	cfg := networkingprivatelinkv1.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = networkingprivatelinkv1.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

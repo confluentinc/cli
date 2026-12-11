@@ -6,7 +6,6 @@ import (
 	"net/http"
 
 	"github.com/confluentinc/cli/v4/pkg/httpclient"
-	"github.com/confluentinc/cli/v4/pkg/log"
 	testserver "github.com/confluentinc/cli/v4/test/test-server"
 )
 
@@ -30,7 +29,6 @@ func (c *Client) GetBinaries() (string, error) {
 
 func (c *Client) GetBinary(version, filename string) (io.ReadCloser, error) {
 	url := fmt.Sprintf("%s/confluent-cli/binaries/%s/%s", c.url, version, filename)
-	log.CliLogger.Tracef("GET %s", url)
 
 	resp, err := httpclient.New(httpclient.LargeDownload).Get(url)
 	if err != nil {
@@ -49,8 +47,6 @@ func (c *Client) GetReleaseNotes(version string) (string, error) {
 }
 
 func (c *Client) get(url string) (string, error) {
-	log.CliLogger.Tracef("GET %s", url)
-
 	resp, err := c.client.Get(url)
 	if err != nil {
 		return "", err
