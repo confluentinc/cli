@@ -40,6 +40,19 @@ func (s *CLITestSuite) TestBillingPaymentDescribe() {
 	}
 }
 
+func (s *CLITestSuite) TestBillingPaymentDescribe_NoCard() {
+	tests := []CLITest{
+		{args: "billing payment describe", fixture: "billing/payment/describe-no-card.golden"},
+	}
+
+	s.T().Setenv("IS_ORG_WITHOUT_CARD", "true")
+
+	for _, test := range tests {
+		test.login = "cloud"
+		s.runIntegrationTest(test)
+	}
+}
+
 func (s *CLITestSuite) TestBillingPaymentDescribe_MarketplaceOrg() {
 	tests := []CLITest{
 		{args: "billing payment describe", fixture: "billing/payment/describe-marketplace-org.golden"},

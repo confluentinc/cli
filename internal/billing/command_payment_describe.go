@@ -5,7 +5,6 @@ import (
 
 	ccloudv1 "github.com/confluentinc/ccloud-sdk-go-v1-public"
 
-	"github.com/confluentinc/cli/v4/pkg/featureflags"
 	"github.com/confluentinc/cli/v4/pkg/output"
 )
 
@@ -36,12 +35,7 @@ func (c *command) describe(_ *cobra.Command, _ []string) error {
 
 	if card == nil {
 		output.Println(c.Config.EnableColor, "No credit card found. Add one using `confluent billing payment update`.")
-
-		ldClient := featureflags.GetCcloudLaunchDarklyClient(c.Context.PlatformName)
-		if featureflags.Manager.BoolVariation("cloud_growth.marketplace_linking_advertisement_experiment.enable", c.Context, ldClient, true, false) {
-			output.Println(c.Config.EnableColor, "Alternatively, you can also link to AWS, GCP, or Azure Marketplace as your payment option. For more information, visit https://confluent.cloud/add-payment.")
-		}
-
+		output.Println(c.Config.EnableColor, "Alternatively, you can also link to AWS, GCP, or Azure Marketplace as your payment option. For more information, visit https://confluent.cloud/add-payment.")
 		return nil
 	}
 
