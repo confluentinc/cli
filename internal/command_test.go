@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -8,12 +9,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 
 	ccloudv1 "github.com/confluentinc/ccloud-sdk-go-v1-public"
 
 	pcmd "github.com/confluentinc/cli/v4/pkg/cmd"
 	"github.com/confluentinc/cli/v4/pkg/config"
+	"github.com/confluentinc/cli/v4/pkg/usage"
 	pversion "github.com/confluentinc/cli/v4/pkg/version"
 	testserver "github.com/confluentinc/cli/v4/test/test-server"
 )
@@ -268,4 +271,50 @@ func runWithConfig(cfg *config.Config) (string, error) {
 
 	cmd := NewConfluentCommand(cfg)
 	return pcmd.ExecuteCommand(cmd, "help")
+}
+
+func TestCollectFailedCommand(t *testing.T) {
+	newRoot := func(u *usage.Usage) *cobra.Command {
+		root := &cobra.Command{Use: "confluent"}
+		group := &cobra.Command{Use: "kafka"}
+		group.AddCommand(&cobra.Command{
+			Use:  "list",
+			RunE: func(*cobra.Command, []string) error { return fmt.Errorf("ran out of retries") },
+		})
+		group.AddCommand(&cobra.Command{Use: "describe", RunE: func(*cobra.Command, []string) error { return nil }})
+		root.AddCommand(group)
+		root.PersistentPostRun = u.Collect
+		root.SilenceErrors, root.SilenceUsage = true, true
+		return root
+	}
+
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr bool
+		want    string // "" when no command is collected
+	}{
+		{"a failed command is collected", []string{"kafka", "list"}, true, "confluent kafka list"},
+		{"a successful command is collected once, by PersistentPostRun", []string{"kafka", "describe"}, false, "confluent kafka describe"},
+		{"an unknown subcommand of a group is not", []string{"kafka", "bogus"}, false, ""},
+		{"an unknown top-level command is not", []string{"bogus"}, true, ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			u := usage.New("v4.0.0")
+			root := newRoot(u)
+			root.SetArgs(test.args)
+
+			executed, err := root.ExecuteC()
+			require.Equal(t, test.wantErr, err != nil)
+			collectFailedCommand(u, executed)
+
+			if test.want == "" {
+				require.Nil(t, u.Command)
+				return
+			}
+			require.NotNil(t, u.Command)
+			require.Equal(t, test.want, *u.Command)
+		})
+	}
 }

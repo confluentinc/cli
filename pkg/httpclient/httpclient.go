@@ -88,13 +88,13 @@ func New(cfg Config) *http.Client {
 		RetryWaitMax:   cfg.RetryWaitMax,
 		RetryMax:       cfg.RetryMax,
 		RequestLogHook: recordAttempt,
-		CheckRetry:     cfg.checkRetry,
+		CheckRetry:     observed(cfg.checkRetry),
 		Backoff:        cfg.backoff,
 		ErrorHandler:   retryablehttp.PassthroughErrorHandler,
 	}
 
 	return &http.Client{
-		Transport: &userAgentTransport{next: &stateTransport{next: &retryablehttp.RoundTripper{Client: client}}},
+		Transport: &userAgentTransport{next: &stateTransport{next: &retryablehttp.RoundTripper{Client: client}, retryMax: cfg.RetryMax}},
 		// Only the inner client follows redirects.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
