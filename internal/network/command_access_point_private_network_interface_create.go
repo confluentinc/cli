@@ -32,7 +32,7 @@ func (c *accessPointCommand) newPrivateNetworkInterfaceCreateCommand() *cobra.Co
 	addGatewayFlag(cmd, c.AuthenticatedCLICommand)
 	cmd.Flags().StringSlice("network-interfaces", nil, "A comma-separated list of the IDs of the Elastic Network Interfaces.")
 	cmd.Flags().String("account", "", "The AWS account ID associated with the Elastic Network Interfaces.")
-	cmd.Flags().StringSlice("routes", nil, `A comma-separated list of egress CIDR routes (max 10), e.g., "172.31.0.0/16,10.108.16.0/21".`)
+	cmd.Flags().StringSlice("routes", nil, `A comma-separated list of egress CIDR routes, e.g., "172.31.0.0/16,10.108.16.0/21".`)
 	pcmd.AddContextFlag(cmd, c.CLICommand)
 	pcmd.AddEnvironmentFlag(cmd, c.AuthenticatedCLICommand)
 	pcmd.AddOutputFlag(cmd)
