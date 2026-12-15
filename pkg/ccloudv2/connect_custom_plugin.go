@@ -9,9 +9,8 @@ import (
 	"github.com/confluentinc/cli/v4/pkg/errors"
 )
 
-func newConnectCustomPluginClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *connectcustompluginv1.APIClient {
+func newConnectCustomPluginClient(httpClient *http.Client, url, userAgent string) *connectcustompluginv1.APIClient {
 	cfg := connectcustompluginv1.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = connectcustompluginv1.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

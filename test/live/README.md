@@ -14,6 +14,8 @@ Live integration tests run the real CLI binary against Confluent Cloud. They cre
 | `CONFLUENT_CLOUD_EMAIL` | Yes | Confluent Cloud login email |
 | `CONFLUENT_CLOUD_PASSWORD` | Yes | Confluent Cloud login password |
 
+The suite logs in once per run and each test copies that session into its own HOME to prevent parallel logins from hitting the rate limit.
+
 ### Option B: Pre-Authenticated Session
 
 | Variable | Required | Description |

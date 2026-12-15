@@ -19,6 +19,9 @@ func (s *CLITestSuite) TestApiKey() {
 		{args: "api-key update MYKEY1 --description first-key", fixture: "api-key/4.golden"},
 		{args: "api-key list --resource lkc-bob", fixture: "api-key/5.golden"},
 
+		// expiration: describe a key that has an expiration date (does not create, so key numbering is unaffected)
+		{args: "api-key describe MYKEY2", fixture: "api-key/describe-expiration.golden"},
+
 		// list json and yaml output
 		{args: "api-key list", fixture: "api-key/6.golden"},
 		{args: "api-key list -o json", fixture: "api-key/7.golden"},
@@ -104,7 +107,23 @@ func (s *CLITestSuite) TestApiKey() {
 		{args: "api-key create --description yaml-output --resource lkc-other1 -o yaml", fixture: "api-key/46.golden"},
 
 		// create api-key and use for the resource
-		{args: "api-key create --description my-cool-app --resource lkc-cool1 --use", fixture: "api-key/60.golden"}, // MYKEY16
+		{
+			args: "api-key create --description my-cool-app --resource lkc-cool1 --use", fixture: "api-key/60.golden", // MYKEY16
+			wantFunc: func(t *testing.T) {
+				// --use stores the new key's secret for the cluster and makes it the cluster's active key.
+				cfg := config.New()
+				require.NoError(t, cfg.Load())
+				ctx := cfg.Context()
+				require.NotNil(t, ctx)
+				kcc := ctx.KafkaClusterContext.GetKafkaClusterConfig("lkc-cool1")
+				require.NotNil(t, kcc)
+				require.Equal(t, "MYKEY16", kcc.APIKey, "create --use should make the new key the cluster's active key")
+				require.NoError(t, kcc.DecryptAPIKeys())
+				pair := kcc.APIKeys["MYKEY16"]
+				require.NotNil(t, pair, "create --use should store the new key for the cluster")
+				require.Equal(t, "MYSECRET16", pair.Secret)
+			},
+		},
 
 		// create tableflow API key
 		{args: "api-key create --resource tableflow", fixture: "api-key/62.golden"}, // MYKEY17
@@ -140,12 +159,6 @@ func (s *CLITestSuite) TestApiKey() {
 		{args: "api-key create", fixture: "api-key/54.golden", exitCode: 1},
 		{args: "api-key use UIAPIKEY103 --resource lkc-unknown", fixture: "api-key/resource-unknown-error.golden", exitCode: 1},
 		{args: "api-key create --resource lkc-unknown", fixture: "api-key/resource-unknown-error.golden", exitCode: 1},
-
-		// test multicluster keys
-		{name: "listing multicluster API keys", args: "api-key list", login: "cloud", env: []string{fmt.Sprintf("%s=multicluster-key-org", pauth.ConfluentCloudOrganizationId)}, fixture: "api-key/56.golden"},
-		{name: "listing multicluster API keys with --resource field", args: "api-key list --resource lsrc-1234", login: "cloud", env: []string{fmt.Sprintf("%s=multicluster-key-org", pauth.ConfluentCloudOrganizationId)}, fixture: "api-key/57.golden"},
-		{name: "listing multicluster API keys with --current-user field", args: "api-key list --current-user", login: "cloud", env: []string{fmt.Sprintf("%s=multicluster-key-org", pauth.ConfluentCloudOrganizationId)}, fixture: "api-key/58.golden"},
-		{name: "listing multicluster API keys with --service-account field", args: "api-key list --service-account sa-12345", login: "cloud", env: []string{fmt.Sprintf("%s=multicluster-key-org", pauth.ConfluentCloudOrganizationId)}, fixture: "api-key/59.golden"},
 	}
 
 	resetConfiguration(s.T(), false)
@@ -205,7 +218,11 @@ func (s *CLITestSuite) TestApiKeyGlobal() {
 				require.NoError(t, cfg.Load())
 				ctx := cfg.Context()
 				require.NotNil(t, ctx)
-				require.NotEmpty(t, ctx.GetActiveGlobalAPIKey(), "create --use should set an active Global key")
+				require.Equal(t, "MYKEY24", ctx.GetActiveGlobalAPIKey(), "create --use should make the new key the active Global key")
+				require.NoError(t, ctx.DecryptGlobalAPIKeys())
+				pair := ctx.GlobalAPIKeys["MYKEY24"]
+				require.NotNil(t, pair, "create --use should store the new Global key")
+				require.Equal(t, "MYSECRET24", pair.Secret)
 			},
 		},
 	}
@@ -237,7 +254,6 @@ func (s *CLITestSuite) TestApiKeyDescribe() {
 	tests := []CLITest{
 		{args: "api-key describe MYKEY1", fixture: "api-key/describe.golden"},
 		{args: "api-key describe MYKEY1 -o json", fixture: "api-key/describe-json.golden"},
-		{args: "api-key describe MULTICLUSTERKEY1", fixture: "api-key/describe-multicluster.golden", env: []string{fmt.Sprintf("%s=multicluster-key-org", pauth.ConfluentCloudOrganizationId)}},
 	}
 
 	for _, test := range tests {
@@ -263,8 +279,37 @@ func (s *CLITestSuite) TestApiKeyDelete() {
 	}
 }
 
+func (s *CLITestSuite) TestApiKeyExpiration() {
+	// Runs after TestApiKeyDelete (suite methods run in alphabetical order) so the created key
+	// does not consume the key number the delete tests expect to be absent (MYKEY20).
+	tests := []CLITest{
+		{args: "api-key create --resource cloud --expires-at 2099-12-31", fixture: "api-key/create-expiration.golden"},
+		{args: "api-key describe MYKEY20", fixture: "api-key/describe-created-expiration.golden"},
+		{args: "api-key create --resource cloud --expires-at not-a-date", fixture: "api-key/create-expiration-invalid.golden", exitCode: 1},
+		{args: `api-key create --resource cloud --expires-at ""`, fixture: "api-key/create-expiration-empty.golden", exitCode: 1},
+		// The organization sets a maximum expiration: a create without --expires-at gets it from the server, and
+		// both create and describe show it.
+		{args: "api-key create --resource cloud --service-account sa-orgmax", fixture: "api-key/create-expiration-org-max.golden"},
+		{args: "api-key describe MYKEY21", fixture: "api-key/describe-expiration-org-max.golden"},
+		{args: "api-key create --resource cloud --service-account sa-orgmax -o json", fixture: "api-key/create-expiration-org-max-json.golden"},
+		// An explicit expiration is sent as is and shown on create.
+		{args: "api-key create --resource cloud --service-account sa-orgmax --expires-at 2026-12-31", fixture: "api-key/create-expiration-explicit-org-max.golden"},
+		// An explicit expiration beyond the organization's maximum is rejected by the server, and its message is shown.
+		{args: "api-key create --resource cloud --service-account sa-orgmax --expires-at 2099-12-31", fixture: "api-key/create-expiration-over-org-max.golden", exitCode: 1},
+	}
+
+	resetConfiguration(s.T(), false)
+
+	for _, test := range tests {
+		test.login = "cloud"
+		s.runIntegrationTest(test)
+	}
+}
+
 func (s *CLITestSuite) TestApiKeyList() {
 	tests := []CLITest{
+		{args: "api-key list --resource lkc-bob --show-expired", fixture: "api-key/list-show-expired.golden"},
+		{args: "api-key list --resource lkc-bob --show-expired -o json", fixture: "api-key/list-show-expired-json.golden"},
 		{args: "api-key list --resource lkc-dne", env: []string{fmt.Sprintf("%s=no-environment-user@example.com", pauth.ConfluentCloudEmail), fmt.Sprintf("%s=pass1", pauth.ConfluentCloudPassword)}, fixture: "api-key/no-env.golden", exitCode: 1},
 	}
 

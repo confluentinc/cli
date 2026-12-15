@@ -13,9 +13,8 @@ import (
 
 // ===== API group client bootstrap =====
 
-func newCcpmClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *ccpmv1.APIClient {
+func newCcpmClient(httpClient *http.Client, url, userAgent string) *ccpmv1.APIClient {
 	cfg := ccpmv1.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = ccpmv1.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

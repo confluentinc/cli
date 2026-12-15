@@ -9,9 +9,8 @@ import (
 	"github.com/confluentinc/cli/v4/pkg/errors"
 )
 
-func newNetworkingGatewayClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *networkinggatewayv1.APIClient {
+func newNetworkingGatewayClient(httpClient *http.Client, url, userAgent string) *networkinggatewayv1.APIClient {
 	cfg := networkinggatewayv1.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = networkinggatewayv1.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

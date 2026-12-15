@@ -12,7 +12,6 @@ import (
 
 type ApplicationOptions struct {
 	Cloud              bool
-	UnsafeTrace        bool
 	UserAgent          string
 	EnvironmentId      string
 	EnvironmentName    string
@@ -113,13 +112,6 @@ func (a *ApplicationOptions) Validate() error {
 		return fmt.Errorf("missing required config options: %s", strings.Join(missingOptions, ", "))
 	}
 	return nil
-}
-
-func (a *ApplicationOptions) GetUnsafeTrace() bool {
-	if a != nil {
-		return a.UnsafeTrace
-	}
-	return false
 }
 
 func (a *ApplicationOptions) GetUserAgent() string {

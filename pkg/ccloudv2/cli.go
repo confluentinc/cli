@@ -9,9 +9,8 @@ import (
 	"github.com/confluentinc/cli/v4/pkg/httpclient"
 )
 
-func newCliClient(url, userAgent string, unsafeTrace bool) *cliv1.APIClient {
+func newCliClient(url, userAgent string) *cliv1.APIClient {
 	cfg := cliv1.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.Servers = cliv1.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent
 

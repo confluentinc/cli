@@ -9,9 +9,8 @@ import (
 	"github.com/confluentinc/cli/v4/pkg/errors"
 )
 
-func newKsqlClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *ksqlv2.APIClient {
+func newKsqlClient(httpClient *http.Client, url, userAgent string) *ksqlv2.APIClient {
 	cfg := ksqlv2.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = ksqlv2.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

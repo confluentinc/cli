@@ -13,9 +13,8 @@ import (
 
 // ===== API group client bootstrap =====
 
-func newNotificationsClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *notificationsv1.APIClient {
+func newNotificationsClient(httpClient *http.Client, url, userAgent string) *notificationsv1.APIClient {
 	cfg := notificationsv1.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = notificationsv1.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

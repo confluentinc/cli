@@ -95,7 +95,7 @@ func (s *connectListServer) recordedRequests() []url.Values {
 func newTestConnectClient(server *connectListServer) *Client {
 	return &Client{
 		cfg:           config.AuthenticatedCloudConfigMock(),
-		ConnectClient: newConnectClient(server.Client(), server.URL, "test-agent", false),
+		ConnectClient: newConnectClient(server.Client(), server.URL, "test-agent"),
 	}
 }
 

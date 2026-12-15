@@ -9,9 +9,8 @@ import (
 	"github.com/confluentinc/cli/v4/pkg/errors"
 )
 
-func newAiClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *aiv1.APIClient {
+func newAiClient(httpClient *http.Client, url, userAgent string) *aiv1.APIClient {
 	cfg := aiv1.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = aiv1.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

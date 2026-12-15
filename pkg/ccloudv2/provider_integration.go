@@ -9,9 +9,8 @@ import (
 	"github.com/confluentinc/cli/v4/pkg/errors"
 )
 
-func newProviderIntegrationClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *pi.APIClient {
+func newProviderIntegrationClient(httpClient *http.Client, url, userAgent string) *pi.APIClient {
 	cfg := pi.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = pi.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

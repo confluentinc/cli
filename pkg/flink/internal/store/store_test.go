@@ -74,7 +74,7 @@ func TestStoreProcessLocalStatement(t *testing.T) {
 	stores := make([]types.StoreInterface, 2)
 
 	// Cloud store
-	client := ccloudv2.NewFlinkGatewayClient("url", "userAgent", false, "authToken")
+	client := ccloudv2.NewFlinkGatewayClient("url", "userAgent", "authToken")
 	mockAppController := mock.NewMockApplicationControllerInterface(gomock.NewController(t))
 	appOptions := types.ApplicationOptions{
 		OrganizationId:  "orgId",

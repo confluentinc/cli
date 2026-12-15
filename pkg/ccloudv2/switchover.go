@@ -12,9 +12,8 @@ import (
 	"github.com/confluentinc/cli/v4/pkg/log"
 )
 
-func newSwitchoverClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *switchoverv1.APIClient {
+func newSwitchoverClient(httpClient *http.Client, url, userAgent string) *switchoverv1.APIClient {
 	cfg := switchoverv1.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = switchoverv1.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

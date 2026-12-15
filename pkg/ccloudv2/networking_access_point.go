@@ -16,9 +16,8 @@ type DnsRecordListParameters struct {
 	ResourceIds []string
 }
 
-func newNetworkingAccessPointClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *networkingaccesspointv1.APIClient {
+func newNetworkingAccessPointClient(httpClient *http.Client, url, userAgent string) *networkingaccesspointv1.APIClient {
 	cfg := networkingaccesspointv1.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = networkingaccesspointv1.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

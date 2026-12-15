@@ -13,9 +13,8 @@ import (
 
 // ===== API group client bootstrap =====
 
-func newBudgetClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *budgetv1.APIClient {
+func newBudgetClient(httpClient *http.Client, url, userAgent string) *budgetv1.APIClient {
 	cfg := budgetv1.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = budgetv1.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

@@ -60,7 +60,6 @@ func (c *Client) newLoggingClient() (*loggingv1.APIClient, context.Context, erro
 	}
 
 	cfg := loggingv1.NewConfiguration()
-	cfg.Debug = c.unsafeTrace
 	cfg.HTTPClient = httpclient.New(newLoggingHttpConfig())
 	cfg.Servers = loggingv1.ServerConfigurations{{URL: loggingURL}}
 	cfg.UserAgent = c.cfg.Version.UserAgent

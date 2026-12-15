@@ -172,9 +172,7 @@ func Execute(cmd *cobra.Command, args []string, cfg *config.Config) error {
 				log.CliLogger.Trace(string(debug.Stack()))
 			}
 			u := ppanic.CollectPanic(cmd, args, cfg)
-			if err := reportUsage(cmd, cfg, u); err != nil {
-				output.ErrPrint(cfg.EnableColor, errors.DisplaySuggestionsMessage(err))
-			}
+			reportUsage(cfg, u)
 			cobra.CheckErr(r)
 		}
 	}()
@@ -194,23 +192,16 @@ func Execute(cmd *cobra.Command, args []string, cfg *config.Config) error {
 	output.ErrPrint(cfg.EnableColor, errors.DisplaySuggestionsMessage(err))
 
 	u.Error = cliv1.PtrBool(err != nil)
-	if err := reportUsage(cmd, cfg, u); err != nil {
-		return err
-	}
+	reportUsage(cfg, u)
 
 	return err
 }
 
-func reportUsage(cmd *cobra.Command, cfg *config.Config, u *usage.Usage) error {
+func reportUsage(cfg *config.Config, u *usage.Usage) {
 	if cfg.IsCloudLogin() && !cfg.HasGovHostname() && u.Command != nil && *u.Command != "" {
-		unsafeTrace, err := cmd.Flags().GetBool("unsafe-trace")
-		if err != nil {
-			return err
-		}
 		u.CollectAgentDetect()
-		u.Report(ccloudv2.NewClient(cfg, unsafeTrace))
+		u.Report(ccloudv2.NewClient(cfg))
 	}
-	return nil
 }
 
 func getLongDescription(cfg *config.Config) string {

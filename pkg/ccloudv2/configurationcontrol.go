@@ -16,9 +16,8 @@ import (
 
 // ===== API group client bootstrap =====
 
-func newConfigurationcontrolClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *configurationcontrolv1.APIClient {
+func newConfigurationcontrolClient(httpClient *http.Client, url, userAgent string) *configurationcontrolv1.APIClient {
 	cfg := configurationcontrolv1.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = configurationcontrolv1.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

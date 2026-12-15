@@ -13,9 +13,8 @@ import (
 
 // ===== API group client bootstrap =====
 
-func newSsoClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *ssov2.APIClient {
+func newSsoClient(httpClient *http.Client, url, userAgent string) *ssov2.APIClient {
 	cfg := ssov2.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = ssov2.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

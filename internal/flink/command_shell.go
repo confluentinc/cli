@@ -219,11 +219,6 @@ func (c *command) startFlinkSqlClient(prerunner pcmd.PreRunner, cmd *cobra.Comma
 		}
 	}
 
-	unsafeTrace, err := c.Command.Flags().GetBool("unsafe-trace")
-	if err != nil {
-		return err
-	}
-
 	var flinkGatewayClient *ccloudv2.FlinkGatewayClient
 	if computePool == "" {
 		flinkGatewayClient, err = c.GetFlinkGatewayClient(false)
@@ -250,7 +245,6 @@ func (c *command) startFlinkSqlClient(prerunner pcmd.PreRunner, cmd *cobra.Comma
 	opts := types.ApplicationOptions{
 		Cloud:            true,
 		Context:          c.Context,
-		UnsafeTrace:      unsafeTrace,
 		UserAgent:        c.Version.UserAgent,
 		EnvironmentName:  catalog,
 		EnvironmentId:    environmentId,
@@ -262,7 +256,7 @@ func (c *command) startFlinkSqlClient(prerunner pcmd.PreRunner, cmd *cobra.Comma
 		LSPBaseUrl:       lspBaseUrl,
 	}
 
-	return client.StartApp(flinkGatewayClient, c.authenticated(prerunner.Authenticated(c.AuthenticatedCLICommand), cmd, jwtValidator), opts, reportUsage(cmd, c.Config, unsafeTrace))
+	return client.StartApp(flinkGatewayClient, c.authenticated(prerunner.Authenticated(c.AuthenticatedCLICommand), cmd, jwtValidator), opts, reportUsage(cmd, c.Config))
 }
 
 func (c *command) startFlinkSqlClientOnPrem(prerunner pcmd.PreRunner, cmd *cobra.Command) error {
@@ -286,11 +280,6 @@ func (c *command) startFlinkSqlClientOnPrem(prerunner pcmd.PreRunner, cmd *cobra
 		return err
 	}
 
-	unsafeTrace, err := c.Command.Flags().GetBool("unsafe-trace")
-	if err != nil {
-		return err
-	}
-
 	flinkConfiguration, err := c.readFlinkConfiguration(cmd)
 	if err != nil {
 		return err
@@ -307,7 +296,6 @@ func (c *command) startFlinkSqlClientOnPrem(prerunner pcmd.PreRunner, cmd *cobra
 	opts := types.ApplicationOptions{
 		Cloud:              false,
 		Context:            c.Context,
-		UnsafeTrace:        unsafeTrace,
 		UserAgent:          c.Version.UserAgent,
 		EnvironmentName:    catalog,
 		EnvironmentId:      environment,
@@ -333,7 +321,7 @@ func (c *command) startWithLocalMode(configKeys, configValues []string) error {
 		return err
 	}
 
-	gatewayClient := ccloudv2.NewFlinkGatewayClient(appOptions.GetGatewayUrl(), c.Version.UserAgent, appOptions.GetUnsafeTrace(), "authToken")
+	gatewayClient := ccloudv2.NewFlinkGatewayClient(appOptions.GetGatewayUrl(), c.Version.UserAgent, "authToken")
 
 	appOptions.Context = c.Context
 	return client.StartApp(gatewayClient, func() error { return nil }, *appOptions, func() {})
@@ -356,7 +344,7 @@ func (c *command) getFlinkLanguageServiceUrl(gatewayClient *ccloudv2.FlinkGatewa
 	return "", nil
 }
 
-func reportUsage(cmd *cobra.Command, cfg *config.Config, unsafeTrace bool) func() {
+func reportUsage(cmd *cobra.Command, cfg *config.Config) func() {
 	if cfg.HasGovHostname() {
 		return func() {}
 	}
@@ -366,6 +354,6 @@ func reportUsage(cmd *cobra.Command, cfg *config.Config, unsafeTrace bool) func(
 		// Unlike internal/command.go's reportUsage, nothing upstream of this closure calls
 		// CollectAgentDetect for us, so it belongs here.
 		u.CollectAgentDetect()
-		u.Report(ccloudv2.NewClient(cfg, unsafeTrace))
+		u.Report(ccloudv2.NewClient(cfg))
 	}
 }
