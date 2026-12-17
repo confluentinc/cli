@@ -42,8 +42,13 @@ const (
 
 func (c *command) newClusterDescribeCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:         "describe",
-		Short:       "Describe the Schema Registry cluster for this environment.",
+		Use:   "describe",
+		Short: "Describe the Schema Registry cluster for this environment.",
+		Long: "Describe the Schema Registry cluster for this environment.\n\n" +
+			"Endpoint URL: The public URL for Schema Registry.\n\n" +
+			"Private Endpoint URL: Deprecated. Use Private Regional Endpoint URLs instead.\n\n" +
+			"Private Regional Endpoint URLs: A map of private URLs. Each key is a cloud region, such as \"us-west-2\".\n\n" +
+			"Catalog Endpoint URL: The URL for catalog requests.",
 		Args:        cobra.NoArgs,
 		RunE:        c.clusterDescribe,
 		Annotations: map[string]string{pcmd.RunRequirement: pcmd.RequireCloudLogin},

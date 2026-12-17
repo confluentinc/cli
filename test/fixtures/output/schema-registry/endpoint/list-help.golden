@@ -1,4 +1,12 @@
-List all schema registry endpoints.
+List the Schema Registry URLs for the current environment.
+
+Public Endpoint URL: The public URL for Schema Registry.
+
+Private Endpoint URL: Deprecated. Use Private Regional Endpoint URLs instead.
+
+Private Regional Endpoint URLs: A map of private URLs. A key that is a cloud region, such as "us-west-2", maps to the private network URL for that region. A key that is a network ID maps to the URL for that Confluent Cloud network. To list network IDs, use `confluent network list`.
+
+Catalog Endpoint URL: The URL for catalog requests.
 
 Usage:
   confluent schema-registry endpoint list [flags]
