@@ -326,6 +326,14 @@ func buildQueryTestFixture(name, sql string) *queryTestFixture {
 		traits = nil
 		phase = "FAILED"
 		detail = "Something went wrong compiling the statement"
+	case "SELECT id FROM fails_mid_results;":
+		// Rows arrive, then the statement is FAILED and the gateway keeps handing out
+		// empty pages that still carry a next token. The query must print the rows it
+		// got, then report the failure instead of polling until --timeout.
+		traits.Schema = &flinkgatewayv1.SqlV1ResultSchema{Columns: &[]flinkgatewayv1.ColumnDetails{queryColumn("id", "INTEGER")}}
+		phase = "FAILED"
+		detail = "Job failed while running"
+		pages = [][]map[string]any{{queryRow(0, "1"), queryRow(0, "2")}, {}, {queryRow(0, "3")}}
 	case "SELECT * FROM unrecognized_column_type;":
 		// A column type this CLI build doesn't recognize: exercises the generic
 		// (non-Unbounded, non-Canceled) error branch of handleQueryError, where
