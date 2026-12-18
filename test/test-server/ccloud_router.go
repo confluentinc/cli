@@ -10,6 +10,7 @@ import (
 )
 
 var ccloudHandlers = []route{
+	{"/api/access_tokens", handleAccessTokens},
 	{"/api/env_metadata", handleEnvMetadata},
 	{"/api/external_identities", handleExternalIdentities},
 	{"/api/growth/v1/free-trial-info", handleFreeTrialInfo},
