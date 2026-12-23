@@ -4,7 +4,6 @@ package eval_test
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -63,7 +62,7 @@ func TestStateChecks(t *testing.T) {
 		t.Errorf("baseline %q: expected the stale-cache refresh to wipe the stored secret (spec reading of pkg/kafka/cluster.go) with a surviving no-aging control, got %s (control %s): %s",
 			report.Builds[baseline].Label, got.Outcome, got.Control, got.Detail)
 	}
-	writeHealthReport(t, report)
+	writeReport(t, report, "health.json", filepath.Join(repoRootFromTest(t), "test", "eval", "results", "health"))
 }
 
 // auditOne runs cmd once in a fresh logged-in home and records which files it changed.
@@ -71,7 +70,7 @@ func auditOne(t *testing.T, b eval.Build, cloudURL string, run eval.CommandFunc,
 	t.Helper()
 	home := t.TempDir()
 	env := eval.SessionEnv(home)
-	if inv := run(b.Bin, env, "login --url "+cloudURL); inv.Failed() {
+	if inv := run(b.Bin, env, eval.LoginCmd(cloudURL)); inv.Failed() {
 		t.Fatalf("build %q: login: %s", b.Label, inv.Stderr)
 	}
 	before, err := eval.SnapshotHome(home)
@@ -109,7 +108,7 @@ func storedSecretProbe(t *testing.T, b eval.Build, cloudURL string, run eval.Com
 	t.Helper()
 	home := t.TempDir()
 	env := eval.SessionEnv(home)
-	setup := []string{"login --url " + cloudURL, "kafka cluster use " + eval.StoredCluster, eval.StoreStoredKeyCmd}
+	setup := []string{eval.LoginCmd(cloudURL), "kafka cluster use " + eval.StoredCluster, eval.StoreStoredKeyCmd}
 	for _, step := range setup {
 		if inv := run(b.Bin, env, step); inv.Failed() {
 			return eval.StaleCacheResult{Outcome: "error", Detail: fmt.Sprintf("%q: %s %s", step, inv.Err, inv.Stderr)}
@@ -138,20 +137,4 @@ func storedSecretProbe(t *testing.T, b eval.Build, cloudURL string, run eval.Com
 		return eval.StaleCacheResult{Outcome: "wiped", Detail: "stored secret gone after a stale-cache refresh"}
 	}
 	return eval.StaleCacheResult{Outcome: "error", Detail: inv.Err + inv.Stderr}
-}
-
-// writeHealthReport writes into its own paths so it never overwrites TestEval's report.json and
-// index.html.
-func writeHealthReport(t *testing.T, r eval.Report) {
-	t.Helper()
-	dir := filepath.Join(repoRootFromTest(t), "test", "eval", "results")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.WriteJSON(filepath.Join(dir, "health.json")); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.WriteHTMLReport(filepath.Join(dir, "health")); err != nil {
-		t.Fatal(err)
-	}
 }

@@ -10,8 +10,8 @@ var authRace = eval.Scenario{
 	Tip:         eval.TipStillBroken,
 	Sessions: func(cloudURL string) []eval.SessionScript {
 		return []eval.SessionScript{
-			{Label: "stays logged in, selects env", Setup: []string{loginStep(cloudURL)}, Contend: []string{"environment use " + envA}, Probe: probes(probeEnvList)},
-			{Label: "logs out", Setup: []string{loginStep(cloudURL)}, Contend: []string{"logout"}, Probe: probes(probeEnvList)},
+			{Label: "stays logged in, selects env", Setup: []string{eval.LoginCmd(cloudURL)}, Contend: []string{"environment use " + envA}, Probe: probes(probeEnvList)},
+			{Label: "logs out", Setup: []string{eval.LoginCmd(cloudURL)}, Contend: []string{"logout"}, Probe: probes(probeEnvList)},
 		}
 	},
 	Grade: func(results []eval.SessionResult) []eval.SessionOutcome {

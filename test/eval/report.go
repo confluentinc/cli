@@ -14,8 +14,14 @@ import (
 	"strings"
 )
 
+// cell names.
+const (
+	CellShared   = "shared"
+	CellIsolated = "isolated"
+)
+
 type CellReport struct {
-	Name    string        `json:"name"` // "shared" | "isolated"
+	Name    string        `json:"name"` // CellShared | CellIsolated
 	Metrics CellMetrics   `json:"metrics"`
 	Trials  []TrialResult `json:"trials"`
 }
@@ -88,17 +94,17 @@ type AuditRow struct {
 	Changed  []string `json:"changed"`
 }
 
-// auditKind labels a row as a command meant to write state or a read-style suspect.
-func auditKind(r AuditRow) string {
+// Kind labels a row as a command meant to write state or a read-style suspect.
+func (r AuditRow) Kind() string {
 	if r.Expected {
 		return "expected writer"
 	}
 	return "suspect"
 }
 
-// auditWrote renders the files a command wrote, with a failed command marked so it never reads
-// as a clean "none".
-func auditWrote(r AuditRow) string {
+// Wrote renders the files a command wrote, with a failed command marked so it never reads as a
+// clean "none".
+func (r AuditRow) Wrote() string {
 	files := "none"
 	if len(r.Changed) > 0 {
 		files = strings.Join(r.Changed, ", ")
@@ -109,9 +115,14 @@ func auditWrote(r AuditRow) string {
 	return files
 }
 
-// auditBad reports a suspect that wrote state.
-func auditBad(r AuditRow) bool {
+// suspectWrote reports a read-style suspect that wrote state.
+func (r AuditRow) suspectWrote() bool {
 	return !r.Expected && len(r.Changed) > 0
+}
+
+// Flagged reports a problem row: a suspect that wrote state, or a command that failed.
+func (r AuditRow) Flagged() bool {
+	return r.suspectWrote() || r.ExitCode != 0
 }
 
 // HealthSummary lists, per build, every suspect that wrote files and every command that failed.
@@ -119,7 +130,7 @@ func (r Report) HealthSummary() string {
 	var b strings.Builder
 	for _, br := range r.Builds {
 		for _, row := range br.Health.Audit {
-			if auditBad(row) {
+			if row.suspectWrote() {
 				fmt.Fprintf(&b, "build %s: suspect %q wrote %s\n", br.Label, row.Command, strings.Join(row.Changed, ", "))
 			}
 			if row.ExitCode != 0 {
@@ -174,9 +185,6 @@ var reportTemplates = template.Must(template.New("report").Funcs(template.FuncMa
 	"sharedDamage":    sharedDamage,
 	"cellByName":      cellByName,
 	"pageName":        pageName,
-	"auditKind":       auditKind,
-	"auditWrote":      auditWrote,
-	"auditBad":        auditBad,
 }).ParseFS(templatesFS, "templates/*.tmpl"))
 
 // scenarioPage is the data a scenario page renders from: the scenario itself plus the build it ran
@@ -347,12 +355,12 @@ func sharedDamage(c CellReport) string {
 
 // cellByName finds a cell by name; an absent one is the zero value, which renders as a "0 / 0" row.
 func cellByName(cells []CellReport, name string) CellReport {
-	c, _ := findCell(cells, name)
+	c, _ := FindCell(cells, name)
 	return c
 }
 
-// findCell reports whether the named cell exists, so a missing cell is not mistaken for damage.
-func findCell(cells []CellReport, name string) (CellReport, bool) {
+// FindCell reports whether the named cell exists, so a missing cell is not mistaken for damage.
+func FindCell(cells []CellReport, name string) (CellReport, bool) {
 	for _, c := range cells {
 		if c.Name == name {
 			return c, true
@@ -418,10 +426,10 @@ func errorsOnly(m CellMetrics) bool {
 
 func matrixCell(build string, sc ScenarioReport, isTip bool) MatrixCell {
 	cell := MatrixCell{Href: pageName(build, sc.Name)}
-	if isolated, ok := findCell(sc.Cells, "isolated"); ok {
+	if isolated, ok := FindCell(sc.Cells, CellIsolated); ok {
 		cell.IsolatedAnomaly = !cellIsClean(isolated.Metrics)
 	}
-	shared, ok := findCell(sc.Cells, "shared")
+	shared, ok := FindCell(sc.Cells, CellShared)
 	if !ok {
 		cell.Text, cell.Class, cell.Title = "n/m", "na", "no shared cell recorded"
 		return cell

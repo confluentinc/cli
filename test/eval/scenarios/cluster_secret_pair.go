@@ -13,7 +13,7 @@ var clusterSecretPair = eval.Scenario{
 	Description: "two sessions each `api-key create` for the same cached cluster; both secrets land in one cluster's key map, so a lockless whole-file save drops one.",
 	Tip:         eval.TipFixed,
 	Sessions: func(cloudURL string) []eval.SessionScript {
-		setup := []string{loginStep(cloudURL), "kafka cluster use " + eval.StoredCluster}
+		setup := []string{eval.LoginCmd(cloudURL), "kafka cluster use " + eval.StoredCluster}
 		create := []string{"api-key create" + clusterKeySuffix}
 		return []eval.SessionScript{
 			{Label: "creates key A", Setup: setup, Contend: create, Probe: useCreatedClusterKey},

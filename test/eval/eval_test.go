@@ -31,7 +31,7 @@ func realRun(coverDir string) eval.CommandFunc {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
 
-		cmd := exec.CommandContext(ctx, bin, splitArgs(args)...)
+		cmd := exec.CommandContext(ctx, bin, strings.Fields(args)...)
 		// bin is built coverage-instrumented (build-for-integration-test), so it warns
 		// "GOCOVERDIR not set" on stderr unless pointed somewhere; coverDir is a throwaway temp dir
 		// that exists purely to silence that warning in captured transcripts. This eval's coverage is
@@ -87,19 +87,17 @@ func TestEval(t *testing.T) {
 		br := eval.BuildReport{Label: b.Label, Ref: b.Ref, SHA: b.SHA, Health: eval.BuildHealth{ReloginNeutral: &neutral, ReloginDetail: detail}}
 		for _, sc := range scenarios.All {
 			scripts := sc.Sessions(cloudURL)
+			sr := eval.ScenarioReport{Name: sc.Name, Description: sc.Description, Sessions: len(scripts), Tip: sc.Tip.String()}
 			if sc.NeedsRelogin && !neutral {
-				br.Scenarios = append(br.Scenarios, eval.ScenarioReport{
-					Name: sc.Name, Description: sc.Description, Sessions: len(scripts), Tip: sc.Tip.String(),
-					Skipped: "re-login is not neutral on this build: " + detail,
-				})
+				sr.Skipped = "re-login is not neutral on this build: " + detail
+				br.Scenarios = append(br.Scenarios, sr)
 				continue
 			}
 			var cells []eval.CellReport
-			var sharedM, isolatedM eval.CellMetrics
 			for _, cell := range []struct {
 				name string
 				make func(root string) eval.Provisioner
-			}{{"shared", eval.NewSharedProvisioner}, {"isolated", eval.NewIsolatedProvisioner}} {
+			}{{eval.CellShared, eval.NewSharedProvisioner}, {eval.CellIsolated, eval.NewIsolatedProvisioner}} {
 				var trials []eval.TrialResult
 				for trial := 0; trial < evalTrials; trial++ {
 					p := cell.make(t.TempDir())
@@ -108,32 +106,27 @@ func TestEval(t *testing.T) {
 				}
 				m := eval.Aggregate(trials)
 				cells = append(cells, eval.CellReport{Name: cell.name, Metrics: m, Trials: trials})
-				if cell.name == "shared" {
-					sharedM = m
-				} else {
-					isolatedM = m
-				}
 			}
-			violations := eval.AssertIsolatedClean(isolatedM)
+			shared, _ := eval.FindCell(cells, eval.CellShared)
+			isolated, _ := eval.FindCell(cells, eval.CellIsolated)
+			violations := eval.AssertIsolatedClean(isolated.Metrics)
 			if bi == baseline {
-				violations = append(violations, eval.AssertSharedDamaged(sharedM)...)
+				violations = append(violations, eval.AssertSharedDamaged(shared.Metrics)...)
 			}
 			if bi == tip {
-				violations = append(violations, eval.AssertTip(sc.Tip, sharedM)...)
+				violations = append(violations, eval.AssertTip(sc.Tip, shared.Metrics)...)
 			}
 			for _, v := range violations {
 				t.Errorf("build %q scenario %q: %s", b.Label, sc.Name, v)
 			}
-			br.Scenarios = append(br.Scenarios, eval.ScenarioReport{
-				Name: sc.Name, Description: sc.Description, Sessions: len(scripts), Trials: evalTrials,
-				Tip: sc.Tip.String(), Cells: cells,
-			})
+			sr.Trials, sr.Cells = evalTrials, cells
+			br.Scenarios = append(br.Scenarios, sr)
 		}
 		report.Builds = append(report.Builds, br)
 	}
 
 	t.Log("\n" + report.Summary())
-	writeReport(t, report)
+	writeReport(t, report, "report.json", filepath.Join(repoRootFromTest(t), "test", "eval", "results"))
 }
 
 // evalBuilds returns EVAL_BUILDS annotated from the buildrefs manifest, or the current checkout as
@@ -173,7 +166,7 @@ func preflightLogin(t *testing.T, b eval.Build, cloudURL string, run eval.Comman
 func preflightLoginTB(tb fataler, b eval.Build, cloudURL string, run eval.CommandFunc) {
 	tb.Helper()
 	home := tb.TempDir()
-	inv := run(b.Bin, eval.SessionEnv(home), "login --url "+cloudURL)
+	inv := run(b.Bin, eval.SessionEnv(home), eval.LoginCmd(cloudURL))
 	if inv.Failed() {
 		tb.Fatalf("build %q: login against the mock failed; is it a `make build-for-integration-test` binary?\n%s", b.Label, inv.Stderr)
 	}
@@ -202,11 +195,6 @@ func buildCLI(t *testing.T) string {
 	return bin
 }
 
-// splitArgs splits a command string on spaces. Phase-1 scenarios use no quoted/spaced arguments.
-func splitArgs(s string) []string {
-	return strings.Fields(s)
-}
-
 // gitShortSHA resolves the current checkout's short SHA to label the default single-build run.
 // Falls back to "unknown" rather than failing the eval over a missing SHA.
 func gitShortSHA(repoRoot string) string {
@@ -229,16 +217,18 @@ func repoRootFromTest(t *testing.T) string {
 	return filepath.Clean(filepath.Join(wd, "..", ".."))
 }
 
-func writeReport(t *testing.T, r eval.Report) {
+// writeReport writes the JSON under results/ and the HTML into htmlDir. TestStateChecks passes its
+// own names and subdirectory so it never overwrites TestEval's report.json and index.html.
+func writeReport(t *testing.T, r eval.Report, jsonName, htmlDir string) {
 	t.Helper()
 	dir := filepath.Join(repoRootFromTest(t), "test", "eval", "results")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.WriteJSON(filepath.Join(dir, "report.json")); err != nil {
+	if err := r.WriteJSON(filepath.Join(dir, jsonName)); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.WriteHTMLReport(dir); err != nil {
+	if err := r.WriteHTMLReport(htmlDir); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -42,7 +42,7 @@ func TestProbeContract(t *testing.T) {
 	if _, e, x := step("environment list -o json"); x == 0 || !strings.Contains(e, "you must log in") {
 		t.Fatalf("logged-out env list: exit %d stderr %q", x, e)
 	}
-	if _, e, x := step("login --url " + backend.GetCloudUrl()); x != 0 {
+	if _, e, x := step(eval.LoginCmd(backend.GetCloudUrl())); x != 0 {
 		t.Fatalf("login: %s", e)
 	}
 	for _, s := range []string{"environment use env-596", "kafka cluster use lkc-123", "flink compute-pool use lfcp-123456"} {

@@ -10,9 +10,9 @@ var secretVsSelection = eval.Scenario{
 	Tip:         eval.TipFixed,
 	Sessions: func(cloudURL string) []eval.SessionScript {
 		return []eval.SessionScript{
-			{Label: "stores a cluster secret", Setup: []string{loginStep(cloudURL)}, Contend: []string{eval.StoreStoredKeyCmd}, Probe: probes(eval.UseStoredKeyCmd)},
+			{Label: "stores a cluster secret", Setup: []string{eval.LoginCmd(cloudURL)}, Contend: []string{eval.StoreStoredKeyCmd}, Probe: probes(eval.UseStoredKeyCmd)},
 			// lkc-123 because the mock's cluster list only shows is_current for the clusters it lists
-			{Label: "selects a cluster", Setup: []string{loginStep(cloudURL)}, Contend: []string{"kafka cluster use lkc-123"}, Probe: probes(probeClusterList)},
+			{Label: "selects a cluster", Setup: []string{eval.LoginCmd(cloudURL)}, Contend: []string{"kafka cluster use lkc-123"}, Probe: probes(probeClusterList)},
 		}
 	},
 	Grade: func(results []eval.SessionResult) []eval.SessionOutcome {

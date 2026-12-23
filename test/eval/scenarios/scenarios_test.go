@@ -14,12 +14,6 @@ func probe(cmd, stdout, stderr string, exit int) eval.Invocation {
 
 const loggedOutStderr = "Error: you must log in to Confluent Cloud to use this command"
 
-func TestLoginStepCarriesURL(t *testing.T) {
-	if got := loginStep("http://127.0.0.1:9000"); got != "login --url http://127.0.0.1:9000" {
-		t.Errorf("loginStep built %q", got)
-	}
-}
-
 func TestObserveCurrent(t *testing.T) {
 	selected := eval.SessionResult{Invocations: []eval.Invocation{probe(probeEnvList, `[{"id":"env-596","is_current":true}]`, "", 0)}}
 	loggedOut := eval.SessionResult{Invocations: []eval.Invocation{probe(probeEnvList, "", loggedOutStderr, 1)}}

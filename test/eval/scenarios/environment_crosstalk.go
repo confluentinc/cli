@@ -19,7 +19,7 @@ var environmentCrosstalk = eval.Scenario{
 		for i, env := range crosstalkEnvs {
 			scripts[i] = eval.SessionScript{
 				Label:   fmt.Sprintf("uses %s", env),
-				Setup:   []string{loginStep(cloudURL)},
+				Setup:   []string{eval.LoginCmd(cloudURL)},
 				Contend: []string{"environment use " + env},
 				Probe:   probes(probeEnvList),
 			}

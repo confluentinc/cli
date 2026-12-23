@@ -10,8 +10,8 @@ var selectionCrossField = eval.Scenario{
 	Tip:         eval.TipFixed,
 	Sessions: func(cloudURL string) []eval.SessionScript {
 		return []eval.SessionScript{
-			{Label: "uses kafka cluster", Setup: []string{loginStep(cloudURL), "environment use " + envA}, Contend: []string{"kafka cluster use lkc-123"}, Probe: probes(probeClusterList)},
-			{Label: "uses flink compute-pool", Setup: []string{loginStep(cloudURL), "environment use " + envA}, Contend: []string{"flink compute-pool use lfcp-123456"}, Probe: probes(probePoolList)},
+			{Label: "uses kafka cluster", Setup: []string{eval.LoginCmd(cloudURL), "environment use " + envA}, Contend: []string{"kafka cluster use lkc-123"}, Probe: probes(probeClusterList)},
+			{Label: "uses flink compute-pool", Setup: []string{eval.LoginCmd(cloudURL), "environment use " + envA}, Contend: []string{"flink compute-pool use lfcp-123456"}, Probe: probes(probePoolList)},
 		}
 	},
 	Grade: func(results []eval.SessionResult) []eval.SessionOutcome {

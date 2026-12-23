@@ -11,8 +11,8 @@ var logoutVsSecret = eval.Scenario{
 	NeedsRelogin: true,
 	Sessions: func(cloudURL string) []eval.SessionScript {
 		return []eval.SessionScript{
-			{Label: "logs out", Setup: []string{loginStep(cloudURL)}, Contend: []string{"logout"}, Probe: probes(probeEnvList)},
-			{Label: "stores a cluster secret", Setup: []string{loginStep(cloudURL)}, Contend: []string{eval.StoreStoredKeyCmd}, Probe: probes(loginStep(cloudURL), eval.UseStoredKeyCmd)},
+			{Label: "logs out", Setup: []string{eval.LoginCmd(cloudURL)}, Contend: []string{"logout"}, Probe: probes(probeEnvList)},
+			{Label: "stores a cluster secret", Setup: []string{eval.LoginCmd(cloudURL)}, Contend: []string{eval.StoreStoredKeyCmd}, Probe: probes(eval.LoginCmd(cloudURL), eval.UseStoredKeyCmd)},
 		}
 	},
 	Grade: func(results []eval.SessionResult) []eval.SessionOutcome {

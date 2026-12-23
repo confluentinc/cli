@@ -10,8 +10,8 @@ var crudLostUpdate = eval.Scenario{
 	Tip:         eval.TipFixed,
 	Sessions: func(cloudURL string) []eval.SessionScript {
 		return []eval.SessionScript{
-			{Label: "creates key A", Setup: []string{loginStep(cloudURL)}, Contend: []string{"api-key create --resource global"}, Probe: keyProbe},
-			{Label: "creates key B", Setup: []string{loginStep(cloudURL)}, Contend: []string{"api-key create --resource global"}, Probe: keyProbe},
+			{Label: "creates key A", Setup: []string{eval.LoginCmd(cloudURL)}, Contend: []string{"api-key create --resource global"}, Probe: keyProbe},
+			{Label: "creates key B", Setup: []string{eval.LoginCmd(cloudURL)}, Contend: []string{"api-key create --resource global"}, Probe: keyProbe},
 		}
 	},
 	Grade: func(results []eval.SessionResult) []eval.SessionOutcome {

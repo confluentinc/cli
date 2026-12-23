@@ -26,12 +26,6 @@ const (
 	envB = "env-595"
 )
 
-// loginStep builds the login command for the mock backend URL, so the "--url" format string is not
-// restated across scenario closures.
-func loginStep(cloudURL string) string {
-	return "login --url " + cloudURL
-}
-
 const (
 	probeEnvList     = "environment list -o json"
 	probeClusterList = "kafka cluster list -o json"

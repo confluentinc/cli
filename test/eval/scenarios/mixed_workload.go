@@ -10,9 +10,9 @@ var mixedWorkload = eval.Scenario{
 	Tip:         eval.TipStillBroken,
 	Sessions: func(cloudURL string) []eval.SessionScript {
 		return []eval.SessionScript{
-			{Label: "selects an environment", Setup: []string{loginStep(cloudURL)}, Contend: []string{"environment use " + envA}, Probe: probes(probeEnvList)},
-			{Label: "creates an api-key", Setup: []string{loginStep(cloudURL)}, Contend: []string{"api-key create --resource global"}, Probe: keyProbe},
-			{Label: "uses a cluster then logs out", Setup: []string{loginStep(cloudURL), "environment use " + envA}, Contend: []string{"kafka cluster use lkc-123", "logout"}, Probe: probes(probeEnvList)},
+			{Label: "selects an environment", Setup: []string{eval.LoginCmd(cloudURL)}, Contend: []string{"environment use " + envA}, Probe: probes(probeEnvList)},
+			{Label: "creates an api-key", Setup: []string{eval.LoginCmd(cloudURL)}, Contend: []string{"api-key create --resource global"}, Probe: keyProbe},
+			{Label: "uses a cluster then logs out", Setup: []string{eval.LoginCmd(cloudURL), "environment use " + envA}, Contend: []string{"kafka cluster use lkc-123", "logout"}, Probe: probes(probeEnvList)},
 		}
 	},
 	Grade: func(results []eval.SessionResult) []eval.SessionOutcome {

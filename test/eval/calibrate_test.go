@@ -4,6 +4,12 @@ package eval
 
 import "testing"
 
+func TestLoginCmdCarriesURL(t *testing.T) {
+	if got := LoginCmd("http://127.0.0.1:9000"); got != "login --url http://127.0.0.1:9000" {
+		t.Errorf("LoginCmd built %q", got)
+	}
+}
+
 const calibrateUse = "api-key use UIAPIKEY100 --resource lkc-cool1"
 
 // failing returns a runner where only the named command fails, with the given stderr.
