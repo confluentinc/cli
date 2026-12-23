@@ -1,0 +1,89 @@
+{{define "index"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>CLI Eval Report</title>
+{{template "styles" .}}
+</head>
+<body>
+<h1>CLI Eval Report</h1>
+<div class="meta">generated {{.GeneratedAt}} &middot; {{len .Builds}} build{{if ne (len .Builds) 1}}s{{end}}</div>
+
+<details class="glossary">
+<summary>&#9432; How these scores are calculated</summary>
+<dl>
+<dt>Clean runs</dt>
+<dd>fraction of trials where every session in the trial graded "ok" - shown as N / total. This is formally the <code>pass^k</code> metric.</dd>
+<dt>Collision rate</dt>
+<dd>fraction of sessions whose own intended state (selection, login, or stored secret) did not survive, as seen by a probe on a copy of the session's home.</dd>
+<dt>Corruption rate</dt>
+<dd>fraction of sessions where a probe hit an unreadable config (e.g. a torn write).</dd>
+<dt>Error rate</dt>
+<dd>fraction of sessions where a step failed (nonzero exit, timeout, or spawn error) or a probe result could not be classified - tracked separately from state damage.</dd>
+</dl>
+</details>
+
+<div class="meta">macOS/Linux only; Windows (DPAPI) not measured; <code>isTest</code> builds; {{len .Builds}} build(s), shared pass^k shown as clean runs / trials.</div>
+{{$r := .}}{{$rows := .Matrix}}{{if $rows}}
+<div class="legend meta">
+<span class="good">clean</span><span class="bad">damaged</span>
+<span class="bad">REGRESSION</span> tip expected fixed
+<span class="known">known</span> tip expected still broken
+<span class="warn">unexpected pass</span> update the expectation
+<span class="warn">errors only</span> no collision or corruption seen; harness or build fault
+<span class="na">n/m</span> not measured
+<span class="iso-anomaly">iso!</span> isolated control was not clean
+</div>
+<div class="scroll"><table class="matrix">
+<tr><th>Scenario</th>{{range $r.Builds}}<th><a href="#build-{{slugify .Label}}">{{.Label}}</a>{{if .SHA}}<br><span class="mono meta">{{.SHA}}</span>{{end}}</th>{{end}}</tr>
+{{range $rows}}
+<tr><td>{{.Scenario}}<br><span class="meta">tip: {{.Tip}}</span></td>
+{{range .Cells}}<td class="num{{if eq .Class "known"}} cell-known{{end}}" title="{{.Title}}">{{if .Href}}<a href="{{.Href}}">{{end}}<span class="{{.Class}}">{{.Text}}</span>{{if .Href}}</a>{{end}}{{if .Badge}}<span class="tag {{.Class}}">{{.Badge}}</span>{{end}}{{if .IsolatedAnomaly}}<span class="iso-anomaly">iso!</span>{{end}}</td>{{end}}
+</tr>
+{{end}}
+</table></div>
+{{end}}
+
+{{$cleanRunsTip := "fraction of trials with zero collisions, corruptions, or errors (pass^k)"}}
+{{range .Builds}}
+{{$b := .}}
+<details id="build-{{slugify .Label}}"{{if not .Scenarios}} open{{end}}><summary>{{.Label}}{{if .SHA}} ({{.SHA}}){{end}}</summary>
+{{with .Health.ReloginLine}}<div class="meta">{{.}}</div>{{end}}
+{{if .Scenarios}}<table>
+<tr>
+<th>Scenario</th>
+<th class="num">Sessions &times; Trials</th>
+<th class="num">Shared: clean runs <span class="info" tabindex="0" data-tip="{{$cleanRunsTip}}">&#9432;</span></th>
+<th class="num">Isolated: clean runs <span class="info" tabindex="0" data-tip="{{$cleanRunsTip}}">&#9432;</span></th>
+<th>Shared damage</th>
+</tr>
+{{range .Scenarios}}
+{{$page := pageName $b.Label .Name}}
+{{$shared := cellByName .Cells "shared"}}
+{{$isolated := cellByName .Cells "isolated"}}
+<tr class="{{if .Skipped}}na{{else if cellClean $shared.Metrics}}clean{{else}}dirty{{end}}">
+<td><a href="{{$page}}">{{.Name}}</a><br><span class="meta">{{codeify .Description}}</span></td>
+{{if .Skipped}}<td class="num" colspan="4"><span class="na">n/m</span> {{.Skipped}}</td>
+{{else}}<td class="num">{{.Sessions}} &times; {{.Trials}}</td>
+<td class="num"><span class="{{if cellClean $shared.Metrics}}good{{else}}bad{{end}}">{{cleanRuns $shared}}</span></td>
+<td class="num"><span class="{{if cellClean $isolated.Metrics}}good{{else}}bad{{end}}">{{cleanRuns $isolated}}</span></td>
+<td>{{sharedDamage $shared}}</td>{{end}}
+</tr>
+{{end}}
+</table>{{end}}
+{{if .Health.Audit}}
+<h3>Build health</h3>
+<table>
+<tr><th>Command</th><th>Kind</th><th>Files written</th></tr>
+{{range .Health.Audit}}
+<tr class="{{if .Flagged}}dirty{{else}}clean{{end}}"><td><code>{{.Command}}</code></td><td>{{.Kind}}</td><td{{if .Flagged}} class="bad"{{end}}>{{.Wrote}}</td></tr>
+{{end}}
+</table>
+<div class="meta">Some <code>isTest</code> builds skip the update-check and feature-flag cache writes, so on those builds this table cannot show those writers.</div>
+{{end}}
+{{if .Health.StaleCache.Outcome}}<div class="meta">stale cluster cache: <b>{{.Health.StaleCache.Outcome}}</b>{{if .Health.StaleCache.Control}} (control: {{.Health.StaleCache.Control}}){{end}}{{if .Health.StaleCache.Detail}} ({{.Health.StaleCache.Detail}}){{end}}</div>{{end}}
+</details>
+{{end}}
+</body>
+</html>
+{{end}}
