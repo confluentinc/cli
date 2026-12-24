@@ -183,6 +183,9 @@ func handlePaymentInfo(t *testing.T) http.HandlerFunc {
 				},
 				Organization: &ccloudv1.Organization{Id: 0},
 			}
+			if os.Getenv("IS_ORG_WITHOUT_CARD") == "true" {
+				res.Card = nil
+			}
 			data, err := json.Marshal(res)
 			require.NoError(t, err)
 			_, err = w.Write(data)
@@ -422,10 +425,9 @@ func handleLaunchDarkly(t *testing.T) http.HandlerFunc {
 			"cli.client_quotas.enable":               true,
 			"cli.stream_designer.source_code.enable": true,
 			"flink.rbac.namespace.cli.enable":        true,
-			"kafka.config.cluster.link.rbac.namespace.cli.enable":              true,
-			"auth.rbac.identity_admin.enable":                                  true,
-			"flink.language_service.enable_diagnostics":                        true,
-			"cloud_growth.marketplace_linking_advertisement_experiment.enable": true,
+			"kafka.config.cluster.link.rbac.namespace.cli.enable": true,
+			"auth.rbac.identity_admin.enable":                     true,
+			"flink.language_service.enable_diagnostics":           true,
 		}
 
 		err = json.NewEncoder(w).Encode(&flags)
