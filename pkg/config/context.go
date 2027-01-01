@@ -518,11 +518,20 @@ func (c *Context) GetMachineName() string {
 	return ""
 }
 
+// refreshSSOTokens is sso.RefreshTokens: a var so tests can stub the call to the
+// identity provider, whose host is fixed per environment.
+var refreshSSOTokens = sso.RefreshTokens
+
 func (c *Context) RefreshSession(client *ccloudv1.Client) error {
 	if c.IsSso() {
-		idToken, refreshToken, err := sso.RefreshTokens(client.BaseURL, c.GetAuthRefreshToken())
+		idToken, refreshToken, err := refreshSSOTokens(client.BaseURL, c.GetAuthRefreshToken())
 		if err != nil {
 			return err
+		}
+		// The SSO provider has spent the stored refresh token and issued this one, not
+		// the platform. Keep it even if the login below fails, or the only live token is lost.
+		if refreshToken != "" {
+			c.State.AuthRefreshToken = refreshToken
 		}
 
 		req := &ccloudv1.AuthenticateRequest{
@@ -540,8 +549,10 @@ func (c *Context) RefreshSession(client *ccloudv1.Client) error {
 			return err
 		}
 
+		if res.GetToken() == "" {
+			return fmt.Errorf("session renewal returned no session token")
+		}
 		c.State.AuthToken = res.GetToken()
-		c.State.AuthRefreshToken = refreshToken
 	} else {
 		req := &ccloudv1.AuthenticateRequest{
 			RefreshToken:  c.GetAuthRefreshToken(),
@@ -553,8 +564,14 @@ func (c *Context) RefreshSession(client *ccloudv1.Client) error {
 			return err
 		}
 
+		// Keep a rotated refresh token even if the reply has no session token.
+		if rt := res.GetRefreshToken(); rt != "" {
+			c.State.AuthRefreshToken = rt
+		}
+		if res.GetToken() == "" {
+			return fmt.Errorf("session renewal returned no session token")
+		}
 		c.State.AuthToken = res.GetToken()
-		c.State.AuthRefreshToken = res.GetRefreshToken()
 	}
 
 	return nil
