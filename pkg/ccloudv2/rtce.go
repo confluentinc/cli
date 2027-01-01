@@ -11,9 +11,8 @@ import (
 
 // ===== API group client bootstrap =====
 
-func newRtceClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *rtcev1.APIClient {
+func newRtceClient(httpClient *http.Client, url, userAgent string) *rtcev1.APIClient {
 	cfg := rtcev1.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = rtcev1.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

@@ -179,6 +179,7 @@ var properNouns = []string{
 	"CIDR",
 	"Clients",
 	"Clojure",
+	"Cloud Notifications",
 	"Confluent Cloud",
 	"Confluent Inference Budget",
 	"Confluent Local",
@@ -222,12 +223,16 @@ var properNouns = []string{
 	"Tableflow",
 	"Unified Stream Manager",
 	"USM",
+	"Webhook",
 	"ZooKeeper™",
 	// cli-tfgen:lint-properNouns — DO NOT REMOVE (verified by TestCliTfgenMarkers)
 }
 
 // vocabWords are words that don't appear in the US dictionary, but are Confluent-related words.
 var vocabWords = []string{
+	"24h",
+	"30d",
+	"7d",
 	"a2a",
 	"ack",
 	"acks",
@@ -282,6 +287,7 @@ var vocabWords = []string{
 	"detached-savepoint",
 	"dns",
 	"ecku",
+	"eg",
 	"elastic",
 	"env",
 	"eu",
@@ -300,6 +306,7 @@ var vocabWords = []string{
 	"http",
 	"https",
 	"iam",
+	"integrations",
 	"io",
 	"ip",
 	"ips",
@@ -404,6 +411,7 @@ var vocabWords = []string{
 	"vv",
 	"vvv",
 	"vvvv",
+	"webhook",
 	"whitelist",
 	"wikipedia",
 	"workspace",

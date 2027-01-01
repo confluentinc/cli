@@ -10,6 +10,7 @@ import (
 
 	"github.com/confluentinc/cli/v4/pkg/agentdetect"
 	"github.com/confluentinc/cli/v4/pkg/ccloudv2"
+	"github.com/confluentinc/cli/v4/pkg/httpclient"
 	"github.com/confluentinc/cli/v4/pkg/log"
 )
 
@@ -58,6 +59,29 @@ func (u *Usage) CollectAgentDetect() {
 	u.CmdWrappers = optionalStrings(attrs.CmdWrappers)
 	u.CiProviders = optionalStrings(attrs.CiProviders)
 	u.AgentTables = optionalString(attrs.Tables)
+}
+
+// takeRetries is a variable so tests can supply retries without making requests.
+var takeRetries = httpclient.TakeRetries
+
+// CollectRetries assigns a summary of how the Confluent Cloud API requests made since the last report were
+// retried. Nothing is set when no request was retried, as from CLI versions that predate these fields.
+func (u *Usage) CollectRetries() {
+	retries := takeRetries()
+	if retries.Count > 0 {
+		u.RetryCount = cliv1.PtrInt32(int32(retries.Count))
+	}
+	if retries.Exhausted {
+		u.RetriesExhausted = cliv1.PtrBool(true)
+	}
+	if retries.RetryAfterTooLong {
+		u.RetryAfterTooLong = cliv1.PtrBool(true)
+	}
+	// The status is 0 when the reported request got no response, so it's set along with the endpoint.
+	if retries.Endpoint != "" {
+		u.RetryStatusCode = cliv1.PtrInt32(int32(retries.StatusCode))
+		u.RetryEndpoint = cliv1.PtrString(retries.Endpoint)
+	}
 }
 
 // optionalString and optionalStrings force an unset value to a nil pointer, never a pointer

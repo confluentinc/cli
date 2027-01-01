@@ -9,9 +9,8 @@ import (
 	"github.com/confluentinc/cli/v4/pkg/errors"
 )
 
-func newByokV1Client(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *byokv1.APIClient {
+func newByokV1Client(httpClient *http.Client, url, userAgent string) *byokv1.APIClient {
 	cfg := byokv1.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = byokv1.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

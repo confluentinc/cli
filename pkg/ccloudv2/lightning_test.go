@@ -72,7 +72,7 @@ func newLightningTestServer(t *testing.T, status int, contentType, body string) 
 }
 
 func newTestLightningClient(server *lightningTestServer) *LightningClient {
-	client := NewLightningClient(server.URL, "test-agent", false, "dataplane-token")
+	client := NewLightningClient(server.URL, "test-agent", "dataplane-token")
 
 	// Keep retries fast.
 	httpConfig := newLightningHttpConfig()
@@ -128,7 +128,7 @@ func TestLightningExecuteQueryTimeout(t *testing.T) {
 		server.Close()
 	})
 
-	client := NewLightningClient(server.URL, "test-agent", false, "dataplane-token")
+	client := NewLightningClient(server.URL, "test-agent", "dataplane-token")
 	client.queryTimeout = 50 * time.Millisecond
 
 	_, err := client.ExecuteQuery("env-123456", "lkc-123456", "SELECT id FROM t", 0)
@@ -194,7 +194,7 @@ func TestLightningExecuteQueryServerErrorWithoutRequestId(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	_, err := NewLightningClient(server.URL, "test-agent", false, "dataplane-token").ExecuteQuery("env-123456", "lkc-123456", "SELECT 1", 0)
+	_, err := NewLightningClient(server.URL, "test-agent", "dataplane-token").ExecuteQuery("env-123456", "lkc-123456", "SELECT 1", 0)
 	require.EqualError(t, err, "The statement could not be completed.")
 	_, ok := err.(errors.ErrorWithSuggestions)
 	require.False(t, ok, "without a request ID, there is nothing to tell support")

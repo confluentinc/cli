@@ -9,9 +9,8 @@ import (
 	"github.com/confluentinc/cli/v4/pkg/errors"
 )
 
-func newSrcmClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *srcmv3.APIClient {
+func newSrcmClient(httpClient *http.Client, url, userAgent string) *srcmv3.APIClient {
 	cfg := srcmv3.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = srcmv3.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

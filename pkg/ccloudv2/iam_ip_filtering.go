@@ -11,9 +11,8 @@ import (
 
 // ===== API group client bootstrap =====
 
-func newIamIpFilteringClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *iamipfilteringv2.APIClient {
+func newIamIpFilteringClient(httpClient *http.Client, url, userAgent string) *iamipfilteringv2.APIClient {
 	cfg := iamipfilteringv2.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = iamipfilteringv2.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

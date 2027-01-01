@@ -19,6 +19,11 @@ type idempotentKey struct{}
 type state struct {
 	idempotent bool // set by stateTransport
 	attempt    int  // set by recordAttempt; 0 is the first attempt
+
+	// Set after each attempt (see observed), for the usage report's retry summary
+	wantedRetry       bool // the latest attempt was one to retry
+	retryStatus       int  // status of the latest attempt to retry or with a too-long Retry-After; 0 for no response
+	retryAfterTooLong bool // stopped because Retry-After was longer than RetryWaitMax
 }
 
 func stateFrom(ctx context.Context) *state {
@@ -49,13 +54,15 @@ func recordAttempt(_ retryablehttp.Logger, req *http.Request, attempt int) {
 }
 
 type stateTransport struct {
-	next http.RoundTripper
+	next     http.RoundTripper
+	retryMax int // the client's RetryMax, to tell when a request ran out of retries
 }
 
 func (t *stateTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	st := &state{idempotent: isIdempotent(req)}
 
 	resp, err := t.next.RoundTrip(req.WithContext(context.WithValue(req.Context(), stateKey{}, st)))
+	t.recordRetries(req, st)
 	if err == nil {
 		return resp, nil
 	}

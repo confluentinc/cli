@@ -48,8 +48,9 @@ func (s *CLILiveTestSuite) TestKafkaTopicCRUDLive() {
 			Contains: []string{topicName},
 		},
 		{
-			Name: "Describe topic",
-			Args: "kafka topic describe " + topicName + " -o json",
+			Name:    "Describe topic",
+			Args:    "kafka topic describe " + topicName + " -o json",
+			Retries: 5,
 			JSONFields: map[string]string{
 				"name": topicName,
 			},

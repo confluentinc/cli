@@ -228,7 +228,7 @@ func (r *PreRun) Authenticated(command *AuthenticatedCLICommand) func(*cobra.Com
 			return err
 		}
 
-		command.V2Client = ccloudv2.NewClient(command.Config, unsafeTrace)
+		command.V2Client = ccloudv2.NewClient(command.Config)
 
 		return nil
 	}
@@ -382,7 +382,7 @@ func (r *PreRun) setCCloudClient(c *AuthenticatedCLICommand) error {
 
 		kafkaRest := &KafkaREST{
 			Context:     context.WithValue(context.Background(), kafkarestv3.ContextAccessToken, dataplaneToken),
-			CloudClient: ccloudv2.NewKafkaRestClient(restEndpoint, lkc, r.Version.UserAgent, dataplaneToken, unsafeTrace),
+			CloudClient: ccloudv2.NewKafkaRestClient(restEndpoint, lkc, r.Version.UserAgent, dataplaneToken),
 			Client:      CreateKafkaRESTClient(restEndpoint, unsafeTrace),
 		}
 		return kafkaRest, nil

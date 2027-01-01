@@ -24,9 +24,8 @@ type KafkaRestClient struct {
 	ClusterId string
 }
 
-func NewKafkaRestClient(url, clusterId, userAgent, authToken string, unsafeTrace bool) *KafkaRestClient {
+func NewKafkaRestClient(url, clusterId, userAgent, authToken string) *KafkaRestClient {
 	cfg := kafkarestv3.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpclient.New(httpclient.Default)
 	cfg.Servers = kafkarestv3.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

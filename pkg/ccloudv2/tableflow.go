@@ -9,9 +9,8 @@ import (
 	"github.com/confluentinc/cli/v4/pkg/errors"
 )
 
-func newTableflowClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *tableflowv1.APIClient {
+func newTableflowClient(httpClient *http.Client, url, userAgent string) *tableflowv1.APIClient {
 	cfg := tableflowv1.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = tableflowv1.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

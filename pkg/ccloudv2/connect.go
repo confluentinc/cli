@@ -13,9 +13,8 @@ import (
 // connectNextPageTokenHeader carries the cursor for the next page of a connector list.
 const connectNextPageTokenHeader = "X-Next-Page-Token"
 
-func newConnectClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *connectv1.APIClient {
+func newConnectClient(httpClient *http.Client, url, userAgent string) *connectv1.APIClient {
 	cfg := connectv1.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = connectv1.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

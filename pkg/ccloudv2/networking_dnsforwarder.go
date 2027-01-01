@@ -9,9 +9,8 @@ import (
 	"github.com/confluentinc/cli/v4/pkg/errors"
 )
 
-func newNetworkingDnsForwarderClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *networkingdnsforwarderv1.APIClient {
+func newNetworkingDnsForwarderClient(httpClient *http.Client, url, userAgent string) *networkingdnsforwarderv1.APIClient {
 	cfg := networkingdnsforwarderv1.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = networkingdnsforwarderv1.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

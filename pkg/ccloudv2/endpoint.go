@@ -13,9 +13,8 @@ import (
 
 // ===== API group client bootstrap =====
 
-func newEndpointClient(httpClient *http.Client, url, userAgent string, unsafeTrace bool) *endpointv1.APIClient {
+func newEndpointClient(httpClient *http.Client, url, userAgent string) *endpointv1.APIClient {
 	cfg := endpointv1.NewConfiguration()
-	cfg.Debug = unsafeTrace
 	cfg.HTTPClient = httpClient
 	cfg.Servers = endpointv1.ServerConfigurations{{URL: url}}
 	cfg.UserAgent = userAgent

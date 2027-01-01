@@ -90,7 +90,7 @@ func (c *queryCommand) query(cmd *cobra.Command, _ []string) error {
 		return errors.NewErrorWithSuggestions(errors.NoKafkaSelectedErrorMsg, errors.NoKafkaSelectedSuggestions)
 	}
 
-	client, err := c.getLightningClient(cmd, environmentId, clusterId)
+	client, err := c.getLightningClient(environmentId, clusterId)
 	if err != nil {
 		return err
 	}
@@ -109,7 +109,7 @@ func (c *queryCommand) query(cmd *cobra.Command, _ []string) error {
 }
 
 // getLightningClient returns a client for the Lightning endpoint in the Kafka cluster's cloud and region.
-func (c *queryCommand) getLightningClient(cmd *cobra.Command, environmentId, clusterId string) (*ccloudv2.LightningClient, error) {
+func (c *queryCommand) getLightningClient(environmentId, clusterId string) (*ccloudv2.LightningClient, error) {
 	cluster, httpResp, err := c.V2Client.DescribeKafkaCluster(clusterId, environmentId)
 	if err != nil {
 		return nil, errors.CatchKafkaNotFoundError(err, clusterId, httpResp)
@@ -120,18 +120,13 @@ func (c *queryCommand) getLightningClient(cmd *cobra.Command, environmentId, clu
 		return nil, err
 	}
 
-	unsafeTrace, err := cmd.Flags().GetBool("unsafe-trace")
-	if err != nil {
-		return nil, err
-	}
-
 	dataplaneToken, err := auth.GetDataplaneToken(c.Context)
 	if err != nil {
 		return nil, err
 	}
 
 	log.CliLogger.Debugf("The final url used for setting up Lightning dataplane client is: %s\n", url)
-	return ccloudv2.NewLightningClient(url, c.Version.UserAgent, unsafeTrace, dataplaneToken), nil
+	return ccloudv2.NewLightningClient(url, c.Version.UserAgent, dataplaneToken), nil
 }
 
 func resolveMaxRows(cmd *cobra.Command) (int, error) {
