@@ -4,19 +4,24 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-jose/go-jose/v4"
+	josejwt "github.com/go-jose/go-jose/v4/jwt"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/pretty"
 	"gopkg.in/yaml.v3"
 
+	ccloudv1 "github.com/confluentinc/ccloud-sdk-go-v1-public"
 	flinkgatewayv1 "github.com/confluentinc/ccloud-sdk-go-v2/flink-gateway/v1"
 
 	"github.com/confluentinc/cli/v4/pkg/ccloudv2"
@@ -26,6 +31,8 @@ import (
 	flinkerror "github.com/confluentinc/cli/v4/pkg/errors/flink"
 	"github.com/confluentinc/cli/v4/pkg/flink/query"
 	"github.com/confluentinc/cli/v4/pkg/flink/types"
+	"github.com/confluentinc/cli/v4/pkg/log"
+	pmock "github.com/confluentinc/cli/v4/pkg/mock"
 	"github.com/confluentinc/cli/v4/pkg/output"
 	testserver "github.com/confluentinc/cli/v4/test/test-server"
 )
@@ -152,7 +159,10 @@ func TestResolveSQL(t *testing.T) {
 }
 
 func newTestCommand(ctx *cliconfig.Context) *queryCommand {
-	return &queryCommand{AuthenticatedCLICommand: &pcmd.AuthenticatedCLICommand{Context: ctx}}
+	return &queryCommand{AuthenticatedCLICommand: &pcmd.AuthenticatedCLICommand{
+		CLICommand: &pcmd.CLICommand{Version: pmock.NewVersionMock()},
+		Context:    ctx,
+	}}
 }
 
 func newTestContext(platformServer, authToken string) *cliconfig.Context {
@@ -385,56 +395,585 @@ func TestEscapeControlChars(t *testing.T) {
 	require.Equal(t, `a\x0db`, escapeControlChars("a\rb"))
 }
 
-// fakeJwtValidator lets tests control whether refreshGatewayToken thinks the
-// current token is still valid without needing a real signed JWT.
+// fakeJwtValidator lets tests control whether refreshGatewayToken thinks a token
+// is still valid without needing a real signed JWT. It judges by the token the
+// context carries, so the dataplane token and the session token can differ.
 type fakeJwtValidator struct {
-	err error
+	// invalid lists the tokens Validate rejects; every other token is valid.
+	invalid map[string]bool
 }
 
-func (f fakeJwtValidator) Validate(*cliconfig.Context) error {
-	return f.err
+func (f fakeJwtValidator) Validate(ctx *cliconfig.Context) error {
+	if f.invalid[ctx.GetAuthToken()] {
+		return errors.New("expired")
+	}
+	return nil
+}
+
+// tokenExchangeServer stands in for the platform: it records every request path
+// and the bearer token each one carried, and answers /api/sessions (session
+// renewal) and /api/access_tokens (dataplane exchange) from the given handlers.
+type tokenExchangeServer struct {
+	*httptest.Server
+	paths   []string
+	bearers map[string]string
+}
+
+func newTokenExchangeServer(t *testing.T, sessions, accessTokens http.HandlerFunc) *tokenExchangeServer {
+	t.Helper()
+	s := &tokenExchangeServer{bearers: map[string]string{}}
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.paths = append(s.paths, r.URL.Path)
+		s.bearers[r.URL.Path] = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/sessions":
+			sessions(w, r)
+		case "/api/access_tokens":
+			accessTokens(w, r)
+		default:
+			t.Errorf("unexpected request to %s", r.URL.Path)
+		}
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+func respond(status int, body string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}
+}
+
+// signedToken returns a JWT whose exp is the given offset from now. The
+// signature is irrelevant: the CLI reads claims without verifying them.
+func signedToken(t *testing.T, expiresIn time.Duration) string {
+	t.Helper()
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.HS256, Key: []byte("test-signing-key-0123456789abcdef")}, nil)
+	require.NoError(t, err)
+	token, err := josejwt.Signed(signer).Claims(map[string]any{"exp": time.Now().Add(expiresIn).Unix()}).Serialize()
+	require.NoError(t, err)
+	return token
+}
+
+func TestRefreshGatewayTokenKeepsAUsableToken(t *testing.T) {
+	// The refresh runs about a minute before expiry, so a failure then must not
+	// end the query while the current token still works.
+	for name, tc := range map[string]struct {
+		expiresIn time.Duration
+		wantErr   bool
+	}{
+		"failed refresh with 30s left keeps the token and succeeds": {30 * time.Second, false},
+		"failed refresh with an expired token fails":                {-time.Second, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dataplane := signedToken(t, tc.expiresIn)
+			server := newTokenExchangeServer(t, respond(500, ""), respond(http.StatusBadRequest, `{"message":"nope"}`))
+			ctx := newTestContext(server.URL, "session")
+			c := newTestCommand(ctx)
+			client := ccloudv2.NewFlinkGatewayClient("http://unused.invalid", "test", false, dataplane)
+
+			err := c.refreshGatewayToken(client, fakeJwtValidator{invalid: map[string]bool{dataplane: true}})()
+			if tc.wantErr {
+				require.ErrorContains(t, err, "status 400: nope")
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, dataplane, client.AuthToken, "a failed refresh must keep the old gateway token")
+		})
+	}
+}
+
+func TestRefreshGatewayTokenBacksOffAfterAFailure(t *testing.T) {
+	newCommand := func(accessTokens http.HandlerFunc) (*queryCommand, *tokenExchangeServer) {
+		server := newTokenExchangeServer(t, respond(500, ""), accessTokens)
+		return newTestCommand(newTestContext(server.URL, "session")), server
+	}
+
+	t.Run("a failed refresh with a usable token is not retried within the interval", func(t *testing.T) {
+		dataplane := signedToken(t, 30*time.Second)
+		c, server := newCommand(respond(http.StatusBadRequest, `{"message":"nope"}`))
+		client := ccloudv2.NewFlinkGatewayClient("http://unused.invalid", "test", false, dataplane)
+		refresh := c.refreshGatewayToken(client, fakeJwtValidator{invalid: map[string]bool{dataplane: true}})
+
+		require.NoError(t, refresh())
+		require.NoError(t, refresh())
+		require.NoError(t, refresh())
+		require.Equal(t, []string{"/api/access_tokens"}, server.paths, "only the first call may reach the platform")
+	})
+
+	t.Run("the refresh is retried once the interval has passed", func(t *testing.T) {
+		dataplane := signedToken(t, 30*time.Second)
+		c, server := newCommand(respond(http.StatusBadRequest, `{"message":"nope"}`))
+		client := ccloudv2.NewFlinkGatewayClient("http://unused.invalid", "test", false, dataplane)
+		refresh := c.refreshGatewayToken(client, fakeJwtValidator{invalid: map[string]bool{dataplane: true}})
+
+		require.NoError(t, refresh())
+		c.lastRefreshFailure = time.Now().Add(-refreshRetryInterval - time.Second)
+		require.NoError(t, refresh())
+		require.Len(t, server.paths, 2)
+	})
+
+	t.Run("a token about to lapse is retried despite the interval", func(t *testing.T) {
+		dataplane := signedToken(t, 5*time.Second)
+		c, server := newCommand(respond(http.StatusBadRequest, `{"message":"nope"}`))
+		client := ccloudv2.NewFlinkGatewayClient("http://unused.invalid", "test", false, dataplane)
+		refresh := c.refreshGatewayToken(client, fakeJwtValidator{invalid: map[string]bool{dataplane: true}})
+
+		require.NoError(t, refresh())
+		require.NoError(t, refresh())
+		require.Len(t, server.paths, 2, "waiting out the interval would send a call with a token about to expire")
+	})
+
+	t.Run("an expired token is always refreshed, whatever the last failure", func(t *testing.T) {
+		dataplane := signedToken(t, -time.Second)
+		c, server := newCommand(respond(http.StatusBadRequest, `{"message":"nope"}`))
+		c.lastRefreshFailure = time.Now()
+		client := ccloudv2.NewFlinkGatewayClient("http://unused.invalid", "test", false, dataplane)
+
+		err := c.refreshGatewayToken(client, fakeJwtValidator{invalid: map[string]bool{dataplane: true}})()
+		require.ErrorContains(t, err, "status 400: nope")
+		require.Len(t, server.paths, 1)
+	})
+
+	t.Run("a successful refresh clears the failure", func(t *testing.T) {
+		dataplane := signedToken(t, 30*time.Second)
+		c, _ := newCommand(respond(200, `{"token":"new-dataplane-token"}`))
+		c.lastRefreshFailure = time.Now().Add(-refreshRetryInterval - time.Second)
+		client := ccloudv2.NewFlinkGatewayClient("http://unused.invalid", "test", false, dataplane)
+
+		require.NoError(t, c.refreshGatewayToken(client, fakeJwtValidator{invalid: map[string]bool{dataplane: true}})())
+		require.Equal(t, "new-dataplane-token", client.AuthToken)
+		require.True(t, c.lastRefreshFailure.IsZero())
+	})
 }
 
 func TestRefreshGatewayToken(t *testing.T) {
-	t.Run("valid token is left alone", func(t *testing.T) {
-		client := ccloudv2.NewFlinkGatewayClient("http://unused.invalid", "test", false, "still-valid")
-		c := newTestCommand(newTestContext("http://unused.invalid", "still-valid"))
+	const (
+		oldDataplane = "old-dataplane-token"
+		oldSession   = "old-session-token"
+	)
+	dataplaneExpired := fakeJwtValidator{invalid: map[string]bool{oldDataplane: true}}
+	bothExpired := fakeJwtValidator{invalid: map[string]bool{oldDataplane: true, oldSession: true}}
 
-		refresh := c.refreshGatewayToken(client, fakeJwtValidator{err: nil})
-		require.NoError(t, refresh())
-		require.Equal(t, "still-valid", client.AuthToken)
+	newCommand := func(server *tokenExchangeServer, refreshToken string) (*queryCommand, *ccloudv2.FlinkGatewayClient) {
+		ctx := newTestContext(server.URL, oldSession)
+		ctx.State.AuthRefreshToken = refreshToken
+		return newTestCommand(ctx), ccloudv2.NewFlinkGatewayClient("http://unused.invalid", "test", false, oldDataplane)
+	}
+
+	t.Run("valid dataplane token is left alone", func(t *testing.T) {
+		server := newTokenExchangeServer(t, respond(500, ""), respond(500, ""))
+		c, client := newCommand(server, "refresh")
+
+		require.NoError(t, c.refreshGatewayToken(client, fakeJwtValidator{})())
+		require.Equal(t, oldDataplane, client.AuthToken)
+		require.Empty(t, server.paths)
 	})
 
-	t.Run("expired token is refreshed from the platform", func(t *testing.T) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			require.Equal(t, "/api/access_tokens", r.URL.Path)
-			require.Equal(t, "Bearer old-cloud-token", r.Header.Get("Authorization"))
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"token":"new-dataplane-token"}`))
-		}))
-		defer server.Close()
+	t.Run("expired dataplane token with a valid session is exchanged without renewing the session", func(t *testing.T) {
+		server := newTokenExchangeServer(t, respond(500, ""), respond(200, `{"token":"new-dataplane-token"}`))
+		c, client := newCommand(server, "refresh")
 
-		client := ccloudv2.NewFlinkGatewayClient("http://unused.invalid", "test", false, "expired")
-		c := newTestCommand(newTestContext(server.URL, "old-cloud-token"))
+		require.NoError(t, c.refreshGatewayToken(client, dataplaneExpired)())
+		require.Equal(t, "new-dataplane-token", client.AuthToken)
+		require.Equal(t, []string{"/api/access_tokens"}, server.paths, "a valid session must not be renewed")
+		require.Equal(t, "Bearer "+oldSession, server.bearers["/api/access_tokens"])
+		require.Equal(t, oldSession, c.Context.GetAuthToken())
+	})
 
-		refresh := c.refreshGatewayToken(client, fakeJwtValidator{err: errors.New("expired")})
+	t.Run("expired session is renewed and the exchange uses the renewed session", func(t *testing.T) {
+		server := newTokenExchangeServer(t,
+			respond(200, `{"token":"new-session-token","refresh_token":"new-refresh"}`),
+			respond(200, `{"token":"new-dataplane-token"}`))
+		c, client := newCommand(server, "refresh")
+
+		require.NoError(t, c.refreshGatewayToken(client, bothExpired)())
+		require.Equal(t, []string{"/api/sessions", "/api/access_tokens"}, server.paths)
+		require.Equal(t, "Bearer new-session-token", server.bearers["/api/access_tokens"])
+		require.Equal(t, "new-dataplane-token", client.AuthToken)
+		require.Equal(t, "new-session-token", c.Context.GetAuthToken())
+		require.Equal(t, "new-refresh", c.Context.GetAuthRefreshToken())
+		require.Nil(t, c.Context.Config, "the renewed session is kept in memory; a save would need a config")
+	})
+
+	t.Run("a renewed session is not renewed again on the next refresh", func(t *testing.T) {
+		server := newTokenExchangeServer(t,
+			respond(200, `{"token":"new-session-token","refresh_token":"new-refresh"}`),
+			respond(200, `{"token":"new-dataplane-token"}`))
+		c, client := newCommand(server, "refresh")
+		refresh := c.refreshGatewayToken(client, bothExpired)
+
 		require.NoError(t, refresh())
+		client.AuthToken = oldDataplane // the next dataplane token lapses too
+		require.NoError(t, refresh())
+		require.Equal(t, []string{"/api/sessions", "/api/access_tokens", "/api/access_tokens"}, server.paths)
+	})
+
+	t.Run("expired session without a refresh token asks the user to log in", func(t *testing.T) {
+		server := newTokenExchangeServer(t, respond(500, ""), respond(500, ""))
+		c, client := newCommand(server, "")
+
+		err := c.refreshGatewayToken(client, bothExpired)()
+		require.ErrorContains(t, err, "session token expired and cannot be renewed")
+		require.Contains(t, errors.DisplaySuggestionsMessage(err), "confluent login")
+		require.Equal(t, oldDataplane, client.AuthToken, "a failed refresh must keep the old gateway token")
+		require.Empty(t, server.paths)
+	})
+
+	t.Run("failed session renewal asks the user to log in and keeps the old tokens", func(t *testing.T) {
+		server := newTokenExchangeServer(t, respond(403, `{}`), respond(500, ""))
+		c, client := newCommand(server, "refresh")
+
+		err := c.refreshGatewayToken(client, bothExpired)()
+		require.ErrorContains(t, err, "session token expired and renewal failed")
+		require.Contains(t, errors.DisplaySuggestionsMessage(err), "confluent login")
+		require.Equal(t, oldDataplane, client.AuthToken)
+		require.Equal(t, []string{"/api/sessions"}, server.paths, "the exchange must not run after a failed renewal")
+	})
+
+	// An MFA refresh token belongs to the MFA provider, not to /api/sessions. It
+	// must be exchanged there for an ID token first, as a command start does.
+	newMFACommand := func(server *tokenExchangeServer) (*queryCommand, *ccloudv2.FlinkGatewayClient) {
+		c, client := newCommand(server, "mfa-refresh")
+		c.Context.IsMFA = true
+		c.Context.State.Auth = &cliconfig.AuthConfig{User: &ccloudv1.User{Email: "user@example.com"}}
+		return c, client
+	}
+	stubMFAProvider := func(t *testing.T, refresh func(authURL, refreshToken, email string) (string, string, error)) {
+		orig := sessionProviders.MFA
+		sessionProviders.MFA = refresh
+		t.Cleanup(func() { sessionProviders.MFA = orig })
+	}
+
+	t.Run("an MFA session is renewed through the MFA provider", func(t *testing.T) {
+		var sessionsBody string
+		server := newTokenExchangeServer(t,
+			func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				require.NoError(t, err)
+				sessionsBody = string(body)
+				_, _ = w.Write([]byte(`{"token":"new-session-token"}`))
+			},
+			respond(200, `{"token":"new-dataplane-token"}`))
+		c, client := newMFACommand(server)
+		var gotURL, gotRefresh, gotEmail string
+		stubMFAProvider(t, func(authURL, refreshToken, email string) (string, string, error) {
+			gotURL, gotRefresh, gotEmail = authURL, refreshToken, email
+			return "mfa-id-token", "new-mfa-refresh", nil
+		})
+
+		require.NoError(t, c.refreshGatewayToken(client, bothExpired)())
+		require.Equal(t, server.URL, gotURL)
+		require.Equal(t, "mfa-refresh", gotRefresh)
+		require.Equal(t, "user@example.com", gotEmail)
+		// The SDK picks the body's field casing, so check values rather than keys.
+		require.Contains(t, sessionsBody, `"mfa-id-token"`)
+		require.Contains(t, sessionsBody, `"org-1"`)
+		require.NotContains(t, sessionsBody, "mfa-refresh", "the MFA refresh token must not go to /api/sessions")
+		require.Equal(t, []string{"/api/sessions", "/api/access_tokens"}, server.paths)
+		require.Equal(t, "Bearer new-session-token", server.bearers["/api/access_tokens"])
+		require.Equal(t, "new-session-token", c.Context.GetAuthToken())
+		require.Equal(t, "new-mfa-refresh", c.Context.GetAuthRefreshToken())
 		require.Equal(t, "new-dataplane-token", client.AuthToken)
 	})
 
-	t.Run("refresh failure surfaces the platform's error", func(t *testing.T) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"error":"could not mint a dataplane token"}`))
-		}))
-		defer server.Close()
+	t.Run("a failed MFA provider refresh asks the user to log in and skips the platform", func(t *testing.T) {
+		server := newTokenExchangeServer(t, respond(500, ""), respond(500, ""))
+		c, client := newMFACommand(server)
+		stubMFAProvider(t, func(string, string, string) (string, string, error) {
+			return "", "", errors.New("invalid_grant")
+		})
 
-		client := ccloudv2.NewFlinkGatewayClient("http://unused.invalid", "test", false, "expired")
-		c := newTestCommand(newTestContext(server.URL, "old-cloud-token"))
+		err := c.refreshGatewayToken(client, bothExpired)()
+		require.ErrorContains(t, err, "session token expired and renewal failed")
+		require.Contains(t, errors.DisplaySuggestionsMessage(err), "confluent login")
+		require.Empty(t, server.paths)
+		require.Equal(t, oldSession, c.Context.GetAuthToken())
+		require.Equal(t, "mfa-refresh", c.Context.GetAuthRefreshToken())
+		require.Equal(t, oldDataplane, client.AuthToken)
+	})
 
-		refresh := c.refreshGatewayToken(client, fakeJwtValidator{err: errors.New("expired")})
-		require.ErrorContains(t, refresh(), "could not mint a dataplane token")
-		require.Equal(t, "expired", client.AuthToken)
+	t.Run("an empty session token from an MFA renewal is a failure", func(t *testing.T) {
+		server := newTokenExchangeServer(t, respond(200, `{}`), respond(500, ""))
+		c, client := newMFACommand(server)
+		stubMFAProvider(t, func(string, string, string) (string, string, error) {
+			return "mfa-id-token", "new-mfa-refresh", nil
+		})
+
+		err := c.refreshGatewayToken(client, bothExpired)()
+		require.ErrorContains(t, err, "session token expired and renewal failed")
+		require.Equal(t, []string{"/api/sessions"}, server.paths)
+		require.Equal(t, oldSession, c.Context.GetAuthToken())
+		require.Equal(t, "new-mfa-refresh", c.Context.GetAuthRefreshToken(), "the provider already spent the old refresh token")
+	})
+
+	newSSOCommand := func(server *tokenExchangeServer) (*queryCommand, *ccloudv2.FlinkGatewayClient) {
+		c, client := newCommand(server, "sso-refresh")
+		c.Context.State.Auth = &cliconfig.AuthConfig{User: &ccloudv1.User{Email: "user@example.com", AuthType: ccloudv1.AuthType_AUTH_TYPE_SSO}}
+		return c, client
+	}
+	stubSSOProvider := func(t *testing.T, refresh func(authURL, refreshToken string) (string, string, error)) {
+		orig := sessionProviders.SSO
+		sessionProviders.SSO = refresh
+		t.Cleanup(func() { sessionProviders.SSO = orig })
+	}
+
+	t.Run("an SSO session is renewed through the SSO provider", func(t *testing.T) {
+		var sessionsBody string
+		server := newTokenExchangeServer(t,
+			func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				require.NoError(t, err)
+				sessionsBody = string(body)
+				_, _ = w.Write([]byte(`{"token":"new-session-token"}`))
+			},
+			respond(200, `{"token":"new-dataplane-token"}`))
+		c, client := newSSOCommand(server)
+		var gotRefresh string
+		stubSSOProvider(t, func(_, refreshToken string) (string, string, error) {
+			gotRefresh = refreshToken
+			return "sso-id-token", "new-sso-refresh", nil
+		})
+
+		require.NoError(t, c.refreshGatewayToken(client, bothExpired)())
+		require.Equal(t, "sso-refresh", gotRefresh)
+		require.Contains(t, sessionsBody, `"sso-id-token"`)
+		require.NotContains(t, sessionsBody, "sso-refresh", "the SSO refresh token must not go to /api/sessions")
+		require.Equal(t, "new-session-token", c.Context.GetAuthToken())
+		require.Equal(t, "new-sso-refresh", c.Context.GetAuthRefreshToken())
+		require.Equal(t, "new-dataplane-token", client.AuthToken)
+	})
+
+	// The provider spends the stored refresh token as soon as it answers, so when the
+	// platform login that follows fails, its replacement is the only live token.
+	for name, newProviderCommand := range map[string]func(*tokenExchangeServer) (*queryCommand, *ccloudv2.FlinkGatewayClient){
+		"MFA": newMFACommand,
+		"SSO": newSSOCommand,
+	} {
+		t.Run(name+": a failed login after the provider refresh keeps the rotated refresh token", func(t *testing.T) {
+			server := newTokenExchangeServer(t, respond(http.StatusInternalServerError, `{}`), respond(500, ""))
+			c, client := newProviderCommand(server)
+			stubMFAProvider(t, func(string, string, string) (string, string, error) { return "id-token", "rotated-refresh", nil })
+			stubSSOProvider(t, func(string, string) (string, string, error) { return "id-token", "rotated-refresh", nil })
+
+			err := c.refreshGatewayToken(client, bothExpired)()
+			require.ErrorContains(t, err, "session token expired and renewal failed")
+			require.Equal(t, []string{"/api/sessions"}, server.paths)
+			require.Equal(t, "rotated-refresh", c.Context.GetAuthRefreshToken())
+			require.Equal(t, oldSession, c.Context.GetAuthToken(), "no session was issued")
+			require.Equal(t, oldDataplane, client.AuthToken)
+		})
+	}
+
+	t.Run("a password login never calls the MFA provider", func(t *testing.T) {
+		server := newTokenExchangeServer(t,
+			respond(200, `{"token":"new-session-token","refresh_token":"new-refresh"}`),
+			respond(200, `{"token":"new-dataplane-token"}`))
+		c, client := newCommand(server, "refresh")
+		stubMFAProvider(t, func(string, string, string) (string, string, error) {
+			t.Error("the MFA provider must not be called for a non-MFA login")
+			return "", "", nil
+		})
+
+		require.NoError(t, c.refreshGatewayToken(client, bothExpired)())
+		require.Equal(t, "new-session-token", c.Context.GetAuthToken())
+	})
+
+	// Before the fix a non-2xx reply from /api/access_tokens was reported as
+	// success and the gateway token was overwritten with "".
+	for _, status := range []int{http.StatusUnauthorized, http.StatusBadRequest} {
+		t.Run(fmt.Sprintf("a %d from the exchange is an error and never blanks the gateway token", status), func(t *testing.T) {
+			server := newTokenExchangeServer(t, respond(500, ""), respond(status, `{"message":"nope"}`))
+			c, client := newCommand(server, "refresh")
+
+			err := c.refreshGatewayToken(client, dataplaneExpired)()
+			require.ErrorContains(t, err, fmt.Sprintf("status %d: nope", status))
+			require.Equal(t, oldDataplane, client.AuthToken)
+		})
+	}
+
+	t.Run("a platform error body surfaces and keeps the old gateway token", func(t *testing.T) {
+		server := newTokenExchangeServer(t, respond(500, ""), respond(200, `{"error":"could not mint a dataplane token"}`))
+		c, client := newCommand(server, "refresh")
+
+		require.ErrorContains(t, c.refreshGatewayToken(client, dataplaneExpired)(), "could not mint a dataplane token")
+		require.Equal(t, oldDataplane, client.AuthToken)
+	})
+}
+
+// savedSessionToken is the session token newSavedCloudConfig stores.
+const savedSessionToken = "old.session.token"
+
+// newSavedCloudConfig writes an authenticated cloud config, holding savedSessionToken
+// and the given refresh token, to a temp file and returns it as loaded at startup.
+func newSavedCloudConfig(t *testing.T, platformServer, refreshToken string) *cliconfig.Config {
+	t.Helper()
+	cfg := cliconfig.AuthenticatedCloudConfigMock()
+	cfg.Filename = filepath.Join(t.TempDir(), "config.json")
+	cfg.Context().Platform.Server = platformServer
+	cfg.Context().State.AuthToken = savedSessionToken
+	cfg.Context().State.AuthRefreshToken = refreshToken
+	require.NoError(t, cfg.Save())
+	return cfg
+}
+
+// addContextToFile adds a second context, named name and holding refreshToken, to
+// the config file behind cfg without making it current.
+func addContextToFile(t *testing.T, cfg *cliconfig.Config, name, refreshToken string) {
+	t.Helper()
+	current := cfg.CurrentContext
+
+	extra := *cfg.Context()
+	extra.Name = name
+	extra.State = &cliconfig.ContextState{AuthToken: savedSessionToken, AuthRefreshToken: refreshToken}
+	cfg.Contexts[name] = &extra
+	cfg.ContextStates[name] = extra.State
+	cfg.CurrentContext = name
+	require.NoError(t, cfg.Save()) // encrypts the new context's tokens
+
+	// Make the original context current again without re-encrypting the new one.
+	reloaded := cliconfig.New()
+	reloaded.Filename = cfg.Filename
+	reloaded.IsTest = true
+	require.NoError(t, reloaded.Load())
+	reloaded.CurrentContext = current
+	require.NoError(t, reloaded.DecryptCredentials())
+	require.NoError(t, reloaded.DecryptContextStates())
+	require.NoError(t, reloaded.Save())
+}
+
+// readSavedTokens loads the config file the way a new command does and returns the
+// current context's decrypted session and refresh tokens.
+func readSavedTokens(t *testing.T, filename string) (string, string) {
+	t.Helper()
+	cfg := cliconfig.New()
+	cfg.Filename = filename
+	cfg.IsTest = true
+	require.NoError(t, cfg.Load())
+	require.NoError(t, cfg.DecryptContextStates())
+	state := cfg.Context().GetState()
+	return state.AuthToken, state.AuthRefreshToken
+}
+
+// Renewal spends the stored refresh token: the platform accepts each one once. The
+// rotated one must reach the config file, or the next command's refresh fails and
+// logs the user out.
+func TestSaveRotatedRefreshToken(t *testing.T) {
+	const (
+		session = savedSessionToken
+		used    = "v1.used-refresh-token"
+		rotated = "v1.rotated-refresh-token"
+	)
+
+	t.Run("a mid-command renewal saves the rotated refresh token and nothing else", func(t *testing.T) {
+		server := newTokenExchangeServer(t,
+			respond(200, `{"token":"new.session.token","refresh_token":"`+rotated+`"}`),
+			respond(200, `{"token":"new-dataplane-token"}`))
+		cfg := newSavedCloudConfig(t, server.URL, used)
+		c := newTestCommand(cfg.Context())
+		client := ccloudv2.NewFlinkGatewayClient("http://unused.invalid", "test", false, "old-dataplane-token")
+
+		validator := fakeJwtValidator{invalid: map[string]bool{"old-dataplane-token": true, session: true}}
+		require.NoError(t, c.refreshGatewayToken(client, validator)())
+		require.Equal(t, "new.session.token", c.Context.GetAuthToken(), "the query runs on the renewed session")
+
+		savedSession, savedRefresh := readSavedTokens(t, cfg.Filename)
+		require.Equal(t, rotated, savedRefresh)
+		require.Equal(t, session, savedSession, "the session token on disk is left as is")
+
+		raw, err := os.ReadFile(cfg.Filename)
+		require.NoError(t, err)
+		require.NotContains(t, string(raw), rotated, "the refresh token must be saved encrypted")
+	})
+
+	t.Run("a failed login after the MFA provider refresh still saves the rotated refresh token", func(t *testing.T) {
+		server := newTokenExchangeServer(t, respond(http.StatusInternalServerError, `{}`), respond(500, ""))
+		cfg := newSavedCloudConfig(t, server.URL, used)
+		cfg.Context().IsMFA = true
+		c := newTestCommand(cfg.Context())
+		client := ccloudv2.NewFlinkGatewayClient("http://unused.invalid", "test", false, "old-dataplane-token")
+
+		orig := sessionProviders.MFA
+		sessionProviders.MFA = func(string, string, string) (string, string, error) { return "mfa-id-token", rotated, nil }
+		t.Cleanup(func() { sessionProviders.MFA = orig })
+
+		validator := fakeJwtValidator{invalid: map[string]bool{"old-dataplane-token": true, session: true}}
+		require.ErrorContains(t, c.refreshGatewayToken(client, validator)(), "session token expired and renewal failed")
+
+		savedSession, savedRefresh := readSavedTokens(t, cfg.Filename)
+		require.Equal(t, rotated, savedRefresh, "the old token is spent, so the file must not keep it")
+		require.Equal(t, session, savedSession)
+	})
+
+	t.Run("a refresh token another command already rotated is not overwritten", func(t *testing.T) {
+		cfg := newSavedCloudConfig(t, "http://unused.invalid", "v1.newer-from-another-command")
+		c := newTestCommand(cfg.Context())
+
+		c.saveRotatedRefreshToken(used, rotated)
+
+		_, savedRefresh := readSavedTokens(t, cfg.Filename)
+		require.Equal(t, "v1.newer-from-another-command", savedRefresh)
+	})
+
+	t.Run("a context that is not the file's current one is not saved, and the user is warned", func(t *testing.T) {
+		cfg := newSavedCloudConfig(t, "http://unused.invalid", "v1.other-context-refresh")
+		addContextToFile(t, cfg, "run-context", used)
+		before, err := os.ReadFile(cfg.Filename)
+		require.NoError(t, err)
+
+		var out bytes.Buffer
+		origLogger := log.CliLogger
+		log.CliLogger = log.New(log.WARN, &out)
+		t.Cleanup(func() { log.CliLogger = origLogger })
+
+		cfg.CurrentContext = "run-context"
+		c := newTestCommand(cfg.Context())
+		c.saveRotatedRefreshToken(used, rotated)
+
+		after, err := os.ReadFile(cfg.Filename)
+		require.NoError(t, err)
+		require.Equal(t, string(before), string(after), "nothing may be written, current_context included")
+		require.Contains(t, out.String(), "not the current context")
+		require.Contains(t, out.String(), "confluent login")
+	})
+
+	t.Run("changes made by another command since startup are kept", func(t *testing.T) {
+		cfg := newSavedCloudConfig(t, "http://unused.invalid", used)
+		c := newTestCommand(cfg.Context())
+
+		// Another terminal saves a change after this query loaded its config.
+		other := cliconfig.New()
+		other.Filename = cfg.Filename
+		other.IsTest = true
+		require.NoError(t, other.Load())
+		require.NoError(t, other.DecryptContextStates())
+		other.DisableUpdateCheck = true
+		require.NoError(t, other.Save())
+
+		c.saveRotatedRefreshToken(used, rotated)
+
+		reloaded := cliconfig.New()
+		reloaded.Filename = cfg.Filename
+		reloaded.IsTest = true
+		require.NoError(t, reloaded.Load())
+		require.True(t, reloaded.DisableUpdateCheck, "the save must not write back the config loaded at startup")
+		_, savedRefresh := readSavedTokens(t, cfg.Filename)
+		require.Equal(t, rotated, savedRefresh)
+	})
+
+	t.Run("nothing is saved without a new refresh token or a config", func(t *testing.T) {
+		cfg := newSavedCloudConfig(t, "http://unused.invalid", used)
+		c := newTestCommand(cfg.Context())
+
+		c.saveRotatedRefreshToken(used, "")
+		c.saveRotatedRefreshToken(used, used)
+		_, savedRefresh := readSavedTokens(t, cfg.Filename)
+		require.Equal(t, used, savedRefresh)
+
+		// A context without a config (as in the other tests here) must not panic.
+		newTestCommand(newTestContext("http://unused.invalid", session)).saveRotatedRefreshToken(used, rotated)
 	})
 }
 
@@ -581,6 +1120,7 @@ func TestStopStatement(t *testing.T) {
 			require.False(t, c.stopStatementAndReport(client, "env-1", "stmt"))
 		})
 		require.Contains(t, out, `could not stop statement "stmt"`)
+		require.Contains(t, out, "`confluent flink statement stop stmt`")
 	})
 
 	t.Run("a statement with no spec reports a warning and returns false", func(t *testing.T) {
@@ -603,12 +1143,203 @@ func TestStopStatement(t *testing.T) {
 		require.Contains(t, out, `has no spec`)
 	})
 
+	// The stop is often the first gateway call in minutes (a --timeout that fires,
+	// a stalled read), so by then the gateway token has lapsed. It must be
+	// refreshed first, or the stop gets Unauthorized and the statement is orphaned.
+	t.Run("a lapsed gateway token is refreshed before the stop", func(t *testing.T) {
+		var bearers []string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			bearers = append(bearers, r.Method+" "+r.Header.Get("Authorization"))
+			if r.Header.Get("Authorization") != "Bearer new-dataplane-token" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			if r.Method == http.MethodGet {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"name":"stmt","spec":{"statement":"SELECT 1"}}`))
+			}
+		}))
+		defer server.Close()
+
+		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", false, "old-dataplane-token")
+		c := newTestCommand(newTestContext(server.URL, "session"))
+		c.refreshToken = func() error {
+			c.authTokenMu.Lock()
+			defer c.authTokenMu.Unlock()
+			client.AuthToken = "new-dataplane-token"
+			return nil
+		}
+
+		ok, err := c.stopStatement(client, "env-1", "stmt")
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, []string{"GET Bearer new-dataplane-token", "PUT Bearer new-dataplane-token"}, bearers)
+	})
+
+	t.Run("a failed refresh still attempts the stop with the current token", func(t *testing.T) {
+		var bearers []string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			bearers = append(bearers, r.Method+" "+r.Header.Get("Authorization"))
+			if r.Method == http.MethodGet {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"name":"stmt","spec":{"statement":"SELECT 1"}}`))
+			}
+		}))
+		defer server.Close()
+
+		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", false, "old-dataplane-token")
+		c := newTestCommand(newTestContext(server.URL, "session"))
+		c.refreshToken = func() error { return errors.New("session expired") }
+
+		ok, err := c.stopStatement(client, "env-1", "stmt")
+		require.NoError(t, err)
+		require.True(t, ok, "the old token may still be valid, so the stop must be tried")
+		require.Equal(t, []string{"GET Bearer old-dataplane-token", "PUT Bearer old-dataplane-token"}, bearers)
+	})
+
+	// A Ctrl-C must not wait on a refresh the stop does not need.
+	t.Run("a gateway token with plenty of time left is not refreshed before the stop", func(t *testing.T) {
+		server := httptest.NewServer(testserver.NewFlinkGatewayRouter(t))
+		defer server.Close()
+
+		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", false, signedToken(t, time.Hour))
+		c := newTestCommand(newTestContext(server.URL, "session"))
+		refreshed := false
+		c.refreshToken = func() error { refreshed = true; return nil }
+
+		_, _ = c.stopStatement(client, "env-1", "stmt")
+		require.False(t, refreshed)
+	})
+
+	t.Run("a gateway token just outside the margin is not refreshed before the stop", func(t *testing.T) {
+		server := httptest.NewServer(testserver.NewFlinkGatewayRouter(t))
+		defer server.Close()
+
+		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", false, signedToken(t, stopRefreshMargin+10*time.Second))
+		c := newTestCommand(newTestContext(server.URL, "session"))
+		refreshed := false
+		c.refreshToken = func() error { refreshed = true; return nil }
+
+		_, _ = c.stopStatement(client, "env-1", "stmt")
+		require.False(t, refreshed)
+	})
+
+	t.Run("a gateway token just inside the margin is refreshed before the stop", func(t *testing.T) {
+		server := httptest.NewServer(testserver.NewFlinkGatewayRouter(t))
+		defer server.Close()
+
+		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", false, signedToken(t, stopRefreshMargin-10*time.Second))
+		c := newTestCommand(newTestContext(server.URL, "session"))
+		refreshed := false
+		c.refreshToken = func() error { refreshed = true; return nil }
+
+		_, _ = c.stopStatement(client, "env-1", "stmt")
+		require.True(t, refreshed)
+	})
+
+	t.Run("a gateway token about to lapse is refreshed before the stop", func(t *testing.T) {
+		server := httptest.NewServer(testserver.NewFlinkGatewayRouter(t))
+		defer server.Close()
+
+		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", false, signedToken(t, time.Second))
+		c := newTestCommand(newTestContext(server.URL, "session"))
+		refreshed := false
+		c.refreshToken = func() error { refreshed = true; return nil }
+
+		_, _ = c.stopStatement(client, "env-1", "stmt")
+		require.True(t, refreshed)
+	})
+
+	// The refresh closure and the stop both take authTokenMu. If stopStatement
+	// called the refresh while holding it, this would hang; the timeout turns a
+	// deadlock into a failure instead of a stuck test run.
+	t.Run("refreshing before the stop does not deadlock on authTokenMu", func(t *testing.T) {
+		server := httptest.NewServer(testserver.NewFlinkGatewayRouter(t))
+		defer server.Close()
+
+		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", false, "token")
+		c := newTestCommand(newTestContext(server.URL, "session"))
+		// The real closure with a validator that marks only the dataplane token as
+		// lapsed, against a platform that answers the exchange: it takes authTokenMu
+		// just as the stop does.
+		platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"token":"refreshed-token"}`))
+		}))
+		defer platform.Close()
+		c.Context.Platform.Server = platform.URL
+		c.refreshToken = c.refreshGatewayToken(client, fakeJwtValidator{invalid: map[string]bool{"token": true}})
+
+		done := make(chan struct{})
+		var ok bool
+		go func() {
+			defer close(done)
+			ok, _ = c.stopStatement(client, "env-1", "stmt")
+		}()
+		select {
+		case <-done:
+		case <-time.After(15 * time.Second):
+			t.Fatal("stopStatement deadlocked on authTokenMu")
+		}
+		require.True(t, ok)
+		require.Equal(t, "refreshed-token", client.AuthToken)
+	})
+
+	// A refresh that outlives stopRefreshTimeout keeps running after wait.Call gives
+	// up on it. It must not hold authTokenMu while it waits on the network, or the stop
+	// blocks on that lock for its whole budget and the statement is orphaned.
+	t.Run("a refresh abandoned for being slow does not block the stop", func(t *testing.T) {
+		orig := stopRefreshTimeout
+		stopRefreshTimeout = 200 * time.Millisecond
+		defer func() { stopRefreshTimeout = orig }()
+
+		server := httptest.NewServer(testserver.NewFlinkGatewayRouter(t))
+		defer server.Close()
+
+		// The token exchange hangs until the test ends, as a degraded platform would.
+		release := make(chan struct{})
+		platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			<-release
+		}))
+		defer platform.Close()
+		defer close(release)
+
+		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", false, "token")
+		c := newTestCommand(newTestContext(platform.URL, "session"))
+		c.refreshToken = c.refreshGatewayToken(client, fakeJwtValidator{invalid: map[string]bool{"token": true}})
+
+		start := time.Now()
+		ok, err := c.stopStatement(client, "env-1", "stmt")
+		require.NoError(t, err, "the stop must not time out waiting on the abandoned refresh")
+		require.True(t, ok)
+		require.Less(t, time.Since(start), stopRefreshTimeout+stopTimeout)
+
+		c.authTokenMu.Lock()
+		defer c.authTokenMu.Unlock()
+		require.Equal(t, "token", client.AuthToken, "the stop goes out with the current token")
+	})
+
+	t.Run("no refresh is attempted before a query has started", func(t *testing.T) {
+		server := httptest.NewServer(testserver.NewFlinkGatewayRouter(t))
+		defer server.Close()
+
+		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", false, "token")
+		c := newTestCommand(newTestContext(server.URL, "token"))
+		require.Nil(t, c.refreshToken)
+
+		ok, err := c.stopStatement(client, "env-1", "stmt")
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, "token", client.AuthToken)
+	})
+
 	// reportStopFailure is what lets the otherwise-quiet end-of-run cleanup still
 	// surface a stop that failed — a statement left running keeps burning compute
 	// even though the query itself succeeded (finding #3).
 	t.Run("reportStopFailure distinguishes a timeout from other failures", func(t *testing.T) {
 		out := captureStderr(t, func() { reportStopFailure("stmt", errStopTimeout) })
 		require.Contains(t, out, `timed out trying to stop statement "stmt"`)
+		require.Contains(t, out, "`confluent flink statement stop stmt`")
 
 		out = captureStderr(t, func() { reportStopFailure("stmt", errors.New("boom")) })
 		require.Contains(t, out, `could not stop statement "stmt": boom`)
@@ -771,6 +1502,70 @@ func TestHandleQueryError(t *testing.T) {
 		err := c.handleQueryError(&cobra.Command{}, client, "env-1", "stmt", context.DeadlineExceeded, &settled)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "timed out")
+		require.True(t, settled)
+	})
+
+	// A failed refresh stops the statement itself and states the outcome in its one
+	// error, after the refresh error's own suggestion. settled must be true either
+	// way, so the deferred cleanup does not repeat the stop and print a second warning.
+	t.Run("a failed token refresh stops the statement and says so", func(t *testing.T) {
+		server := httptest.NewServer(testserver.NewFlinkGatewayRouter(t))
+		defer server.Close()
+
+		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", false, "token")
+		c := newTestCommand(newTestContext(server.URL, "session"))
+		settled := false
+
+		refreshErr := errors.NewErrorWithSuggestions("session token expired and renewal failed", "Log in again with `confluent login`.")
+		var err error
+		out := captureStderr(t, func() {
+			err = c.handleQueryError(&cobra.Command{}, client, "env-1", "stmt", &query.TokenRefreshError{Err: refreshErr}, &settled)
+		})
+
+		require.EqualError(t, err, "session token expired and renewal failed")
+		suggestions := errors.DisplaySuggestionsMessage(err)
+		require.Contains(t, suggestions, "confluent login")
+		require.Contains(t, suggestions, `Statement "stmt" was stopped.`)
+		require.Less(t, strings.Index(suggestions, "confluent login"), strings.Index(suggestions, "was stopped"), "the log-in suggestion comes first")
+		require.True(t, settled)
+		require.Empty(t, out, "the stop outcome is stated once, in the suggestion")
+	})
+
+	t.Run("a failed token refresh names the manual stop command when the stop fails too", func(t *testing.T) {
+		// The gateway rejects the stale token, as it does once the dataplane token has lapsed.
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusUnauthorized)
+		}))
+		defer server.Close()
+
+		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", false, "token")
+		c := newTestCommand(newTestContext(server.URL, "session"))
+		settled := false
+
+		refreshErr := errors.NewErrorWithSuggestions("session token expired and renewal failed", "Log in again with `confluent login`.")
+		var err error
+		out := captureStderr(t, func() {
+			err = c.handleQueryError(&cobra.Command{}, client, "env-1", "stmt", &query.TokenRefreshError{Err: refreshErr}, &settled)
+		})
+
+		suggestions := errors.DisplaySuggestionsMessage(err)
+		require.Contains(t, suggestions, "confluent login")
+		require.Contains(t, suggestions, "confluent flink statement stop stmt")
+		require.True(t, settled, "the cleanup must not retry the stop and print a contradictory warning")
+		require.Empty(t, out)
+	})
+
+	t.Run("a failed token refresh without a suggestion still states the stop outcome", func(t *testing.T) {
+		server := httptest.NewServer(testserver.NewFlinkGatewayRouter(t))
+		defer server.Close()
+
+		client := ccloudv2.NewFlinkGatewayClient(server.URL, "test", false, "token")
+		c := newTestCommand(newTestContext(server.URL, "session"))
+		settled := false
+
+		err := c.handleQueryError(&cobra.Command{}, client, "env-1", "stmt", &query.TokenRefreshError{Err: errors.New("access token exchange failed with status 503")}, &settled)
+		require.EqualError(t, err, "access token exchange failed with status 503")
+		require.Contains(t, errors.DisplaySuggestionsMessage(err), `Statement "stmt" was stopped.`)
 		require.True(t, settled)
 	})
 
