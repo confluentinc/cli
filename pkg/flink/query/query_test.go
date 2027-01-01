@@ -563,6 +563,142 @@ func TestRunRecoversFromTransientAwaitError(t *testing.T) {
 	require.Equal(t, [][]string{{"1"}}, rowValues(t, result))
 }
 
+// A failed token refresh will not fix itself, so Run must return it as a
+// TokenRefreshError at once instead of polling until the deadline, and must not
+// call the gateway with the stale token.
+func TestRunReturnsTokenRefreshErrorWhileAwaiting(t *testing.T) {
+	client := mock.NewMockGatewayClientInterface(gomock.NewController(t))
+	refreshes := 0
+	opts := testOptions(client)
+	opts.RefreshToken = func() error {
+		refreshes++
+		return errors.New("session expired")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	_, err := Run(ctx, opts, testStatementName)
+
+	var tokenErr *TokenRefreshError
+	require.ErrorAs(t, err, &tokenErr)
+	require.EqualError(t, err, "session expired")
+	require.Equal(t, 1, refreshes, "a failed refresh must stop the polling")
+}
+
+// A Ctrl-C that arrives with a failed refresh must be reported as the interrupt,
+// not as a login error that hides it.
+//
+// This covers the ordinary case, where wait.Call sees the cancellation first. The
+// narrow window in which the refresh error is returned before the cancellation is
+// seen cannot be reproduced deterministically; TestRefreshOrInterruptErr covers the
+// choice made in that window.
+func TestRunPrefersAnInterruptOverARefreshErrorWhileAwaiting(t *testing.T) {
+	for range 3 {
+		client := mock.NewMockGatewayClientInterface(gomock.NewController(t))
+		ctx, cancel := context.WithCancel(context.Background())
+		opts := testOptions(client)
+		opts.RefreshToken = func() error {
+			cancel()
+			return errors.New("session expired")
+		}
+
+		_, err := Run(ctx, opts, testStatementName)
+		cancel()
+
+		require.ErrorIs(t, err, context.Canceled)
+		var tokenErr *TokenRefreshError
+		require.False(t, errors.As(err, &tokenErr), "the interrupt must not be reported as a refresh failure")
+	}
+}
+
+func TestRunPrefersAnInterruptOverARefreshErrorWhileDrainingPages(t *testing.T) {
+	for range 3 {
+		client := mock.NewMockGatewayClientInterface(gomock.NewController(t))
+		client.EXPECT().GetStatement(testEnvironmentId, testStatementName, testOrganizationId).
+			Return(statement("RUNNING", boundedTraits("id")), nil)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		calls := 0
+		opts := testOptions(client)
+		opts.RefreshToken = func() error {
+			calls++
+			if calls > 1 {
+				cancel()
+				return errors.New("session expired")
+			}
+			return nil
+		}
+
+		_, err := Run(ctx, opts, testStatementName)
+		cancel()
+
+		require.ErrorIs(t, err, context.Canceled)
+		var tokenErr *TokenRefreshError
+		require.False(t, errors.As(err, &tokenErr), "the interrupt must not be reported as a refresh failure")
+	}
+}
+
+func TestRefreshOrInterruptErr(t *testing.T) {
+	refreshErr := &TokenRefreshError{Err: errors.New("session expired")}
+	interruptErr := context.Canceled
+
+	t.Run("the refresh error is reported when nothing interrupted", func(t *testing.T) {
+		require.Equal(t, refreshErr, refreshOrInterruptErr(context.Background(), refreshErr, interruptErr))
+	})
+
+	t.Run("an interrupt wins over a refresh error", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		require.Equal(t, interruptErr, refreshOrInterruptErr(ctx, refreshErr, interruptErr))
+	})
+
+	t.Run("a deadline counts as an interrupt too", func(t *testing.T) {
+		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancel()
+		require.Equal(t, context.DeadlineExceeded, refreshOrInterruptErr(ctx, refreshErr, context.DeadlineExceeded))
+	})
+}
+
+func TestRunReturnsTokenRefreshErrorWhileDrainingPages(t *testing.T) {
+	client := mock.NewMockGatewayClientInterface(gomock.NewController(t))
+	running := statement("RUNNING", boundedTraits("id"))
+	client.EXPECT().GetStatement(testEnvironmentId, testStatementName, testOrganizationId).
+		Return(running, nil)
+	client.EXPECT().GetStatementResults(testEnvironmentId, testStatementName, testOrganizationId, "").
+		Return(page("next", []any{"1"}), nil)
+
+	// The refresh works for the first two calls (await and first page), then
+	// fails for the next page, as it does when the session lapses mid-drain.
+	calls := 0
+	opts := testOptions(client)
+	opts.RefreshToken = func() error {
+		calls++
+		if calls > 2 {
+			return errors.New("session expired")
+		}
+		return nil
+	}
+
+	result, err := Run(context.Background(), opts, testStatementName)
+
+	var tokenErr *TokenRefreshError
+	require.ErrorAs(t, err, &tokenErr)
+	var fetchErr *ResultsFetchError
+	require.False(t, errors.As(err, &fetchErr), "a failed refresh is not a failed page fetch")
+	require.Equal(t, [][]string{{"1"}}, rowValues(t, result), "rows delivered before the failure are kept")
+}
+
+func TestRunDoesNotCallTheGatewayWhenRefreshFails(t *testing.T) {
+	// A strict mock with no expectations fails the test on any gateway call.
+	client := mock.NewMockGatewayClientInterface(gomock.NewController(t))
+	opts := testOptions(client)
+	opts.RefreshToken = func() error { return errors.New("session expired") }
+
+	_, err := Run(context.Background(), opts, testStatementName)
+	require.Error(t, err)
+}
+
 // The statement is RUNNING when schema is read, then goes FAILED while the
 // results endpoint keeps returning empty pages that still carry a token. Before
 // the fix, drain ignored the phase and polled until the context deadline; it must

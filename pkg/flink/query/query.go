@@ -4,6 +4,7 @@ package query
 
 import (
 	"context"
+	goerrors "errors"
 	"fmt"
 	"time"
 
@@ -64,15 +65,33 @@ type Options struct {
 	pollInterval time.Duration
 }
 
+// TokenRefreshError reports that the gateway token could not be refreshed, so the
+// call that needed it was never made. Callers can tell it apart from a failed
+// gateway call and show its (already user-facing) message as is.
+type TokenRefreshError struct {
+	Err error
+}
+
+func (e *TokenRefreshError) Error() string {
+	return e.Err.Error()
+}
+
+func (e *TokenRefreshError) Unwrap() error {
+	return e.Err
+}
+
 // authenticatedClient refreshes the token if configured, mirroring
-// Store.authenticatedGatewayClient.
-func (opts Options) authenticatedClient() ccloudv2.GatewayClientInterface {
+// Store.authenticatedGatewayClient. A failed refresh is returned rather than
+// logged: carrying on with a token that is known to be stale only turns it into
+// an opaque Unauthorized on the next call.
+func (opts Options) authenticatedClient() (ccloudv2.GatewayClientInterface, error) {
 	if opts.RefreshToken != nil {
 		if err := opts.RefreshToken(); err != nil {
-			log.CliLogger.Warnf("Failed to refresh Flink gateway token: %v", err)
+			log.CliLogger.Debugf("Failed to refresh Flink gateway token: %v", err)
+			return nil, &TokenRefreshError{Err: err}
 		}
 	}
-	return opts.Client
+	return opts.Client, nil
 }
 
 // Result is the outcome of a completed run.
@@ -164,19 +183,51 @@ func Run(ctx context.Context, opts Options, statementName string) (*Result, erro
 	return result, nil
 }
 
+// refreshOrInterruptErr picks what to report when a token refresh failed: the refresh
+// error, unless ctx was cancelled too, in which case interruptErr. An interrupt that
+// arrives with the failure wins, since the user asked to stop and a login error would
+// hide that.
+func refreshOrInterruptErr(ctx context.Context, refreshErr, interruptErr error) error {
+	if ctx.Err() != nil {
+		return interruptErr
+	}
+	return refreshErr
+}
+
 // await polls until the statement leaves PENDING, so its traits (schema, boundedness) are populated.
 func await(ctx context.Context, opts Options, statementName string) (flinkgatewayv1.SqlV1Statement, error) {
-	return wait.PollPhases(ctx, wait.PhaseOptions[flinkgatewayv1.SqlV1Statement]{
+	// PollPhases treats every fetch error as transient and retries until the
+	// deadline. A failed token refresh will not fix itself, so stop polling on the
+	// first one instead of retrying it every interval.
+	pollCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var refreshErr error
+
+	statement, err := wait.PollPhases(pollCtx, wait.PhaseOptions[flinkgatewayv1.SqlV1Statement]{
 		Fetch: func() (flinkgatewayv1.SqlV1Statement, error) {
-			return wait.Call(ctx, func() (flinkgatewayv1.SqlV1Statement, error) {
-				return opts.authenticatedClient().GetStatement(opts.EnvironmentId, statementName, opts.OrganizationId)
+			statement, err := wait.Call(pollCtx, func() (flinkgatewayv1.SqlV1Statement, error) {
+				client, err := opts.authenticatedClient()
+				if err != nil {
+					return flinkgatewayv1.SqlV1Statement{}, err
+				}
+				return client.GetStatement(opts.EnvironmentId, statementName, opts.OrganizationId)
 			})
+			var tokenErr *TokenRefreshError
+			if goerrors.As(err, &tokenErr) {
+				refreshErr = err
+				cancel()
+			}
+			return statement, err
 		},
 		Phase:         func(s flinkgatewayv1.SqlV1Statement) string { return s.Status.GetPhase() },
 		PendingPhases: []string{string(types.PENDING)},
 		PollInterval:  opts.pollInterval,
 		Timeout:       unboundedPollTimeout,
 	})
+	if refreshErr != nil {
+		return statement, refreshOrInterruptErr(ctx, refreshErr, err)
+	}
+	return statement, err
 }
 
 // drain pulls pages until the gateway omits the next-page token — the authoritative
@@ -261,9 +312,18 @@ func deliver(opts Options, result *Result, pageRows []types.StatementResultRow) 
 // tell it apart from a status read; a malformed next-page URL is not.
 func fetchPage(ctx context.Context, opts Options, statementName string, schema flinkgatewayv1.SqlV1ResultSchema, pageToken string) ([]types.StatementResultRow, string, error) {
 	page, err := wait.Call(ctx, func() (flinkgatewayv1.SqlV1StatementResult, error) {
-		return opts.authenticatedClient().GetStatementResults(opts.EnvironmentId, statementName, opts.OrganizationId, pageToken)
+		client, err := opts.authenticatedClient()
+		if err != nil {
+			return flinkgatewayv1.SqlV1StatementResult{}, err
+		}
+		return client.GetStatementResults(opts.EnvironmentId, statementName, opts.OrganizationId, pageToken)
 	})
 	if err != nil {
+		// A failed refresh is not a failed page fetch; keep it distinguishable.
+		var tokenErr *TokenRefreshError
+		if goerrors.As(err, &tokenErr) {
+			return nil, "", refreshOrInterruptErr(ctx, err, ctx.Err())
+		}
 		return nil, "", &ResultsFetchError{Err: err}
 	}
 
@@ -303,7 +363,11 @@ func nextBackoff(ctx context.Context, opts Options, hadRows bool, backoff time.D
 // landed. Best-effort: a failed refresh just keeps the prior value.
 func refreshStatement(ctx context.Context, opts Options, statementName string, result *Result) {
 	statement, err := wait.Call(ctx, func() (flinkgatewayv1.SqlV1Statement, error) {
-		return opts.authenticatedClient().GetStatement(opts.EnvironmentId, statementName, opts.OrganizationId)
+		client, err := opts.authenticatedClient()
+		if err != nil {
+			return flinkgatewayv1.SqlV1Statement{}, err
+		}
+		return client.GetStatement(opts.EnvironmentId, statementName, opts.OrganizationId)
 	})
 	if err == nil {
 		result.Statement = statement

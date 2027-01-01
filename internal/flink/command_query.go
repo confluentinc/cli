@@ -25,6 +25,7 @@ import (
 	"github.com/confluentinc/cli/v4/pkg/flink/query"
 	"github.com/confluentinc/cli/v4/pkg/flink/types"
 	"github.com/confluentinc/cli/v4/pkg/jwt"
+	"github.com/confluentinc/cli/v4/pkg/log"
 	"github.com/confluentinc/cli/v4/pkg/output"
 	"github.com/confluentinc/cli/v4/pkg/properties"
 	"github.com/confluentinc/cli/v4/pkg/wait"
@@ -45,7 +46,23 @@ type queryCommand struct {
 	*pcmd.AuthenticatedCLICommand
 
 	// authTokenMu guards client.AuthToken against a leaked refresh racing a stop attempt.
+	// It is only ever held briefly by the refresh, to read or swap the token, never across
+	// a network call: a refresh that wait.Call abandoned must not block a stop.
 	authTokenMu sync.Mutex
+
+	// refreshMu serializes refreshes, which renew c.Context's session and exchange it for
+	// a dataplane token over the network. The stop never takes it.
+	refreshMu sync.Mutex
+
+	// refreshToken renews the gateway token if it is close to expiring. It is set once
+	// the query starts, and stopStatement calls it first so a stop after a long run
+	// doesn't go out with a lapsed token. It takes refreshMu and authTokenMu itself, so
+	// don't hold either when calling it. Nil before the query starts: nothing to refresh.
+	refreshToken func() error
+
+	// lastRefreshFailure is when a refresh last failed while the old token still worked.
+	// Guarded by refreshMu.
+	lastRefreshFailure time.Time
 }
 
 func (*command) newQueryCommand(cfg *cliconfig.Config, prerunner pcmd.PreRunner) *cobra.Command {
@@ -161,13 +178,15 @@ func (c *queryCommand) runQuery(cmd *cobra.Command, _ []string) error {
 	announceStop := false
 	defer func() { c.releaseStatement(client, environmentId, name, settled, announceStop) }()
 
+	log.CliLogger.Debugf("flink-token: query start; dataplane token: %s; session token: %s", describeTokenExpiry(client.AuthToken), describeTokenExpiry(c.Context.GetAuthToken()))
+	c.refreshToken = c.refreshGatewayToken(client, jwt.NewValidator())
 	options := query.Options{
 		Client:         client,
 		EnvironmentId:  environmentId,
 		OrganizationId: c.Context.LastOrgId,
 		MaxRows:        maxRows,
 		RequireBounded: true,
-		RefreshToken:   c.refreshGatewayToken(client, jwt.NewValidator()),
+		RefreshToken:   c.refreshToken,
 	}
 
 	// json/yaml stream page by page so a large result never buffers; -o human is

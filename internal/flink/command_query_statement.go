@@ -23,9 +23,28 @@ import (
 	"github.com/confluentinc/cli/v4/pkg/wait"
 )
 
+// stopRefreshTimeout bounds the token refresh that runs before a stop. It is
+// separate from stopTimeout so a slow refresh cannot use up the stop's budget. A var
+// so tests can shrink it.
+var stopRefreshTimeout = 20 * time.Second
+
 const (
 	// stopTimeout bounds how long we wait for a statement to stop after interrupt.
 	stopTimeout = 5 * time.Second
+
+	// stopRefreshMargin is how much life a gateway token must have left for the stop
+	// to go ahead without refreshing it. It is well above stopTimeout, so latency or
+	// a small clock difference with the server cannot let the token lapse in flight.
+	stopRefreshMargin = 30 * time.Second
+
+	// refreshRetryInterval is the minimum wait before retrying a failed refresh while the
+	// current token still works.
+	refreshRetryInterval = 15 * time.Second
+
+	// refreshRetryMinRemaining is how little a token must have left for the retry
+	// interval to be ignored: a token about to lapse is refreshed on every call, since
+	// waiting out the interval would send a call with a token that expires in flight.
+	refreshRetryMinRemaining = 15 * time.Second
 
 	// createStatementGracePeriod bounds how long we wait for a cancelled CreateStatement to land, so it can still be stopped.
 	createStatementGracePeriod = 10 * time.Second
@@ -78,6 +97,35 @@ func createStatement(ctx context.Context, gracePeriod time.Duration, create func
 	}
 }
 
+// refreshBeforeStop renews a lapsed gateway token so the stop is not rejected
+// with Unauthorized, which would leave the statement running server-side. It must
+// run before stopStatement takes authTokenMu (the refresh takes it too). A failed
+// or slow refresh is not fatal: the stop is still attempted with the current
+// token, which may yet work. A refresh abandoned here keeps running, but holds
+// authTokenMu only to swap the token, so it cannot block the stop.
+//
+// It does nothing while the token has more than stopRefreshMargin left:
+// the refresh would add up to stopRefreshTimeout to a Ctrl-C for no benefit.
+func (c *queryCommand) refreshBeforeStop(client *ccloudv2.FlinkGatewayClient, name string) {
+	if c.refreshToken == nil {
+		return
+	}
+
+	c.authTokenMu.Lock()
+	token := client.AuthToken
+	c.authTokenMu.Unlock()
+	if !tokenExpiresWithin(token, stopRefreshMargin) {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), stopRefreshTimeout)
+	defer cancel()
+
+	if _, err := wait.Call(ctx, func() (struct{}, error) { return struct{}{}, c.refreshToken() }); err != nil {
+		log.CliLogger.Debugf(`could not refresh the gateway token before stopping statement "%s": %v`, name, err)
+	}
+}
+
 // stopStatement makes a best-effort, bounded attempt to stop an abandoned
 // statement. The gateway rejects a spec.stopped-only body, so this reads the
 // statement back before flipping it. It only debug-logs the outcome; callers
@@ -85,6 +133,8 @@ func createStatement(ctx context.Context, gracePeriod time.Duration, create func
 // message via stopFate, or use stopStatementAndReport. The returned error is
 // errStopTimeout on timeout, the underlying failure otherwise, and nil on success.
 func (c *queryCommand) stopStatement(client *ccloudv2.FlinkGatewayClient, environmentId, name string) (bool, error) {
+	c.refreshBeforeStop(client, name)
+
 	ctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
 	defer cancel()
 
@@ -135,9 +185,9 @@ func (c *queryCommand) stopStatementAndReport(client *ccloudv2.FlinkGatewayClien
 // finished fine.
 func reportStopFailure(name string, err error) {
 	if goerrors.Is(err, errStopTimeout) {
-		output.ErrPrintf(false, "Warning: timed out trying to stop statement \"%s\".\n", name)
+		output.ErrPrintf(false, "Warning: timed out trying to stop statement \"%s\". %s\n", name, stopFate(name, false))
 	} else {
-		output.ErrPrintf(false, "Warning: could not stop statement \"%s\": %v.\n", name, err)
+		output.ErrPrintf(false, "Warning: could not stop statement \"%s\": %v. %s\n", name, err, stopFate(name, false))
 	}
 }
 
@@ -219,8 +269,28 @@ func (c *queryCommand) handleQueryError(cmd *cobra.Command, client *ccloudv2.Fli
 		return interruptedError(cmd, err, name, stopped)
 	}
 
+	var tokenErr *query.TokenRefreshError
+	if goerrors.As(err, &tokenErr) {
+		// Stop here, not in the deferred cleanup, so this one error can say what
+		// happened to the statement. The stop often fails too, since the token it
+		// needs is the one that could not be refreshed, and the user must then be
+		// told to stop it by hand once logged in again. Marking settled keeps the
+		// cleanup from repeating the stop and printing a second, contradictory warning.
+		stopped, _ := c.stopStatement(client, environmentId, name)
+		*settled = true
+
+		// Keep the refresh error's own suggestion (e.g. log in again) first.
+		suggestion := stopFate(name, stopped)
+		var suggester errors.ErrorWithSuggestions
+		if goerrors.As(tokenErr.Err, &suggester) && suggester.GetSuggestionsMsg() != "" {
+			suggestion = suggester.GetSuggestionsMsg() + "\n" + suggestion
+		}
+		return errors.NewErrorWithSuggestions(tokenErr.Error(), suggestion)
+	}
+
 	// Every other error, including ResultsFetchError below, leaves settled false:
 	// the caller's deferred cleanup makes the stop attempt these branches skip.
+
 	var resultsFetchErr *query.ResultsFetchError
 	if goerrors.As(err, &resultsFetchErr) {
 		var coder flinkerror.Coder
@@ -262,23 +332,172 @@ func describeCmd(name string) string {
 	return fmt.Sprintf("`confluent flink statement describe %s`", name)
 }
 
+// describeTokenExpiry reports how long a JWT has left, for diagnostics only. It
+// never includes the token itself.
+func describeTokenExpiry(token string) string {
+	if token == "" {
+		return "token is empty"
+	}
+	exp, err := jwt.GetClaim(token, "exp")
+	if err != nil {
+		return fmt.Sprintf("exp unreadable (%v)", err)
+	}
+	expSeconds, ok := exp.(float64)
+	if !ok {
+		return "exp claim is not a number"
+	}
+	expiry := time.Unix(int64(expSeconds), 0)
+	return fmt.Sprintf("exp=%s remaining=%s", expiry.Format(time.RFC3339), time.Until(expiry).Round(time.Second))
+}
+
+// sessionExpiredSuggestions explains the recovery. A running query renews its session
+// only with the stored refresh token, never with saved or keychain credentials as a
+// command start does, so an unrenewable session needs a fresh login.
+const sessionExpiredSuggestions = "Log in again with `confluent login`, then re-run the query. " +
+	"A running query cannot use saved or keychain credentials to renew an expired session."
+
 // refreshGatewayToken mirrors the shell's pre-call check: without it, a query
 // outliving the short-lived dataplane token dies on a 401 before --timeout.
 func (c *queryCommand) refreshGatewayToken(client *ccloudv2.FlinkGatewayClient, jwtValidator jwt.Validator) func() error {
 	return func() error {
-		c.authTokenMu.Lock()
-		defer c.authTokenMu.Unlock()
+		// refreshMu, not authTokenMu, is held across the network calls below. If
+		// wait.Call abandons this refresh, it must not keep the stop from reading the token.
+		c.refreshMu.Lock()
+		defer c.refreshMu.Unlock()
 
-		jwtCtx := &cliconfig.Context{State: &cliconfig.ContextState{AuthToken: client.AuthToken}}
+		c.authTokenMu.Lock()
+		current := client.AuthToken
+		c.authTokenMu.Unlock()
+
+		jwtCtx := &cliconfig.Context{State: &cliconfig.ContextState{AuthToken: current}}
 		if jwtValidator.Validate(jwtCtx) == nil {
 			return nil
 		}
 
-		dataplaneToken, err := auth.GetDataplaneToken(c.Context)
-		if err != nil {
-			return err
+		stillValid := !tokenExpired(current)
+		if stillValid && !tokenExpiresWithin(current, refreshRetryMinRemaining) && time.Since(c.lastRefreshFailure) < refreshRetryInterval {
+			// A refresh just failed and the current token still works. Retrying on every
+			// call would hit the platform repeatedly and stall each call behind it.
+			return nil
 		}
-		client.AuthToken = dataplaneToken
-		return nil
+
+		dataplaneToken, err := c.renewGatewayToken(current, jwtValidator)
+		if err == nil {
+			c.authTokenMu.Lock()
+			client.AuthToken = dataplaneToken
+			c.authTokenMu.Unlock()
+			c.lastRefreshFailure = time.Time{}
+			return nil
+		}
+		if stillValid {
+			// The refresh runs about a minute before expiry, so the current token usually
+			// still works. Keep it and retry after refreshRetryInterval; only a token that
+			// has really lapsed makes the failure fatal.
+			c.lastRefreshFailure = time.Now()
+			log.CliLogger.Debugf("flink-token: refresh failed, keeping the current token: %v", err)
+			return nil
+		}
+		return err
 	}
+}
+
+// tokenExpired reports whether a JWT has really expired, with no early-refresh
+// buffer. A token that cannot be read counts as expired so the failure surfaces.
+func tokenExpired(token string) bool {
+	return tokenExpiresWithin(token, 0)
+}
+
+// tokenExpiresWithin reports whether a JWT expires within d from now, or already
+// has. A token that cannot be read counts as expiring.
+func tokenExpiresWithin(token string, d time.Duration) bool {
+	exp, err := jwt.GetClaim(token, "exp")
+	if err != nil {
+		return true
+	}
+	expSeconds, ok := exp.(float64)
+	if !ok {
+		return true
+	}
+	return !time.Now().Add(d).Before(time.Unix(int64(expSeconds), 0))
+}
+
+// sessionProviders are the identity providers a session renewal talks to; a var so
+// tests can stub them.
+var sessionProviders = auth.DefaultSessionProviders()
+
+// renewSession renews c.Context's session with its stored refresh token. See
+// auth.RenewSession. Callers hold refreshMu.
+func (c *queryCommand) renewSession() error {
+	cloudFactory := auth.NewCCloudClientFactory(c.Version.UserAgent)
+	v1Client := cloudFactory.AnonHTTPClientFactory(c.Context.GetPlatformServer())
+	return auth.RenewSession(c.Context, v1Client, sessionProviders)
+}
+
+// saveRotatedRefreshToken writes newRefreshToken to the config file in place of
+// usedRefreshToken, which the renewal just spent: the platform accepts each refresh
+// token once. It reloads the file rather than saving c.Config, which was loaded at
+// startup and would overwrite anything another command changed since. Only this
+// context's refresh token changes; its session token on disk is left as is, since
+// the next command renews its session anyway.
+//
+// The file is left alone if it no longer holds usedRefreshToken (another command has
+// already rotated it, and its token is the live one), if this context no longer
+// exists there or is not the current context (warned about, since the spent token
+// then stays on disk), or if it cannot be read. A failure never fails the query,
+// which runs on the in-memory session either way. Callers hold refreshMu.
+func (c *queryCommand) saveRotatedRefreshToken(usedRefreshToken, newRefreshToken string) {
+	if newRefreshToken == "" || newRefreshToken == usedRefreshToken || c.Context.Config == nil {
+		return
+	}
+	if err := c.Context.Config.SaveRotatedRefreshToken(c.Context.Name, usedRefreshToken, newRefreshToken); err != nil {
+		if goerrors.Is(err, cliconfig.ErrNotCurrentContext) {
+			// Save only encrypts the file's current context, so this one is not saved. The
+			// refresh token it spent stays on disk, and the next command will not be able
+			// to use it: say so instead of leaving the user to find out then.
+			log.CliLogger.Warnf("The session for context %q was renewed but could not be saved, because it is not the current context. The next command with this context may ask you to log in again with `confluent login`.", c.Context.Name)
+			return
+		}
+		log.CliLogger.Debugf("flink-token: could not save the rotated refresh token: %v", err)
+		return
+	}
+	log.CliLogger.Debug("flink-token: saved the rotated refresh token")
+}
+
+// renewGatewayToken renews the session if it has lapsed, then exchanges it for a
+// new dataplane token, which it returns; the caller swaps it in. current is the
+// dataplane token being replaced, for logging only. Callers hold refreshMu, which
+// guards the session renewal, and must not hold authTokenMu: this makes network calls.
+func (c *queryCommand) renewGatewayToken(current string, jwtValidator jwt.Validator) (string, error) {
+	log.CliLogger.Debugf("flink-token: dataplane token needs refresh (%s); session token: %s", describeTokenExpiry(current), describeTokenExpiry(c.Context.GetAuthToken()))
+	// The dataplane token is exchanged for with the session token, which is only
+	// renewed at startup. Renew it here too once it lapses, or the exchange gets
+	// a 401 on any query that outlives the session.
+	sessionCtx := &cliconfig.Context{State: &cliconfig.ContextState{AuthToken: c.Context.GetAuthToken()}}
+	if jwtValidator.Validate(sessionCtx) != nil {
+		usedRefreshToken := c.Context.GetAuthRefreshToken()
+		if usedRefreshToken == "" {
+			return "", errors.NewErrorWithSuggestions("session token expired and cannot be renewed", sessionExpiredSuggestions)
+		}
+
+		err := c.renewSession()
+		// The renewed session is kept in memory for the rest of this query. The refresh
+		// token is saved, though, and whether or not the renewal went through: the
+		// platform or the identity provider spends the stored one, so leaving it on disk
+		// would make the next command's refresh fail and log the user out. A no-op when
+		// the renewal failed before spending it.
+		c.saveRotatedRefreshToken(usedRefreshToken, c.Context.GetAuthRefreshToken())
+		if err != nil {
+			log.CliLogger.Debugf("flink-token: session renewal failed: %v", err)
+			return "", errors.NewErrorWithSuggestions("session token expired and renewal failed", sessionExpiredSuggestions)
+		}
+		log.CliLogger.Debugf("flink-token: session renewed; session token: %s", describeTokenExpiry(c.Context.GetAuthToken()))
+	}
+
+	dataplaneToken, err := auth.GetDataplaneToken(c.Context)
+	if err != nil {
+		log.CliLogger.Debugf("flink-token: refresh failed: %v", err)
+		return "", err
+	}
+	log.CliLogger.Debugf("flink-token: refresh returned a token: %s", describeTokenExpiry(dataplaneToken))
+	return dataplaneToken, nil
 }
